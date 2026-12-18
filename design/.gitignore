@@ -1,0 +1,3 @@
+__pycache__/
+# written by brand/board/gen_canvas_data.py, read by build_canvas.py
+brand/board/canvas_data.json
