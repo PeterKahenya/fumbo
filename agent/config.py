@@ -20,7 +20,8 @@ class Settings(BaseSettings):
     for example `agent_database_url` from `AGENT_DATABASE_URL`.
     """
 
-    model_config = SettingsConfigDict(frozen=True)
+    # A database URL carries its password, so a rejected value must never be echoed.
+    model_config = SettingsConfigDict(frozen=True, hide_input_in_errors=True)
 
     environment: Environment
     """`development`, `test` or `production`. Scripted `fake:` models are refused in production."""
@@ -59,9 +60,9 @@ def load_settings() -> Settings:
 
 def _describe(error: ValidationError) -> str:
     """Turn a validation error into one sentence per kind of problem, naming the variables."""
-    missing = [_variable(e["loc"]) for e in error.errors() if e["type"] == "missing"]
+    missing = [str(e["loc"][0]).upper() for e in error.errors() if e["type"] == "missing"]
     invalid = [
-        f"{_variable(e['loc'])} ({e['msg']})" for e in error.errors() if e["type"] != "missing"
+        f"{str(e['loc'][0]).upper()} ({e['msg']})" for e in error.errors() if e["type"] != "missing"
     ]
     parts = ["The agent can't start."]
     if missing:
@@ -69,7 +70,3 @@ def _describe(error: ValidationError) -> str:
     if invalid:
         parts.append(f"Invalid settings: {'; '.join(invalid)}.")
     return " ".join(parts)
-
-
-def _variable(location: tuple[int | str, ...]) -> str:
-    return str(location[0]).upper()

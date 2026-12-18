@@ -4,14 +4,18 @@ Run the worker with `celery -A main worker -Q runs,default` and beat with
 `celery -A main beat`.
 """
 
-from typing import Any
+import logging
 
 from celery import Celery
 from celery.signals import setup_logging, worker_init
+from sqlalchemy.exc import SQLAlchemyError
 
-from config import Settings, load_settings
-from database import open_database
+from config import ConfigurationError, Settings, load_settings
+from database import MissingManagementTablesError, open_database
+from graph.model import make_model
 from logs import configure_logging
+
+logger = logging.getLogger(__name__)
 
 RUNS_QUEUE = "runs"
 DEFAULT_QUEUE = "default"
@@ -26,7 +30,9 @@ def create_app(settings: Settings) -> Celery:
     """Build the Celery application from the settings.
 
     Messages are acknowledged only once their work is done, and each worker takes
-    one message at a time, so a lost worker's message goes to another worker. The
+    one message at a time. If a whole worker disappears, Redis hands its message to
+    another worker once the visibility timeout passes; a run whose worker died is
+    otherwise recovered from its heartbeat by `runs.sweep` (§5.11). The
     tasks that run the agent go to the `runs` queue; everything else goes to
     `default`. Results are not kept: tasks report through the database.
 
@@ -60,11 +66,20 @@ app = create_app(settings)
 
 
 @setup_logging.connect
-def _use_json_logs(**_: Any) -> None:
-    configure_logging()
+def _use_json_logs(loglevel: int = logging.INFO, **_: object) -> None:
+    configure_logging(loglevel)
 
 
 @worker_init.connect
-def _check_database(**_: Any) -> None:
-    """Stop the worker at start-up if the database or its management tables are missing."""
-    open_database(settings).dispose()
+def _check_start_up(**_: object) -> None:
+    """Stop the worker if the database, its management tables or the model aren't ready.
+
+    Celery logs and ignores ordinary exceptions raised by signal handlers, so a
+    failed check exits with `SystemExit`, which it lets through.
+    """
+    try:
+        open_database(settings).dispose()
+        make_model(settings.extraction_model, settings.environment)
+    except (MissingManagementTablesError, SQLAlchemyError, ConfigurationError) as e:
+        logger.critical("The worker can't start: %s", e)
+        raise SystemExit(1) from e

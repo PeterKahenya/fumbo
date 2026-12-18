@@ -2,6 +2,7 @@
 
 import json
 import logging
+import sys
 
 import pytest
 
@@ -14,8 +15,6 @@ def _format(message: str, *, exc_info: bool = False) -> dict[str, object]:
         try:
             raise ValueError("boom")
         except ValueError:
-            import sys
-
             record.exc_info = sys.exc_info()
     parsed: dict[str, object] = json.loads(JsonFormatter().format(record))
     return parsed
@@ -46,6 +45,7 @@ def test_a_log_line_includes_the_exception() -> None:
     assert "ValueError: boom" in str(line["exception"])
 
 
+@pytest.mark.usefixtures("restore_root_logging")
 def test_configuring_logging_sends_json_to_stdout(capsys: pytest.CaptureFixture[str]) -> None:
     configure_logging()
 

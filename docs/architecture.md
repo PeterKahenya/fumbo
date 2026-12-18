@@ -1332,7 +1332,7 @@ The agent creates notifications for each active admin, including the superuser, 
 | Service | Image or build | Port | Purpose |
 |---|---|---|---|
 | `db` | `postgres:18` | 5432 | Database; `deploy/postgres/init.sql` creates the roles and schemas |
-| `redis` | `redis:7-alpine` | 6379 | Broker, results, pub/sub |
+| `redis` | `redis:7-alpine` | 6379 | Broker, pub/sub |
 | `mailpit` | `axllent/mailpit` | 8025 (UI), 1025 (SMTP) | Catches notification email (SMTP on `mailpit:1025`, or `localhost:1025` from the host) |
 | `migrate` | `service` (dev target) | — | `alembic upgrade head` + `cli.py bootstrap`, then exits |
 | `service` | `service` (dev target) | 8000 | `uvicorn --reload` |

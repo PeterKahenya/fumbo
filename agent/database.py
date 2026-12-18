@@ -8,6 +8,7 @@ start-up, so the two applications can't drift apart.
 from dataclasses import dataclass, fields
 
 from sqlalchemy import Engine, MetaData, Table, create_engine
+from sqlalchemy.exc import SQLAlchemyError
 
 from config import Settings
 
@@ -61,12 +62,13 @@ def open_database(settings: Settings) -> Database:
     Raises:
         MissingManagementTablesError: If any management table the agent needs
             is missing, which means the service's migrations haven't run.
+        sqlalchemy.exc.SQLAlchemyError: If the database can't be reached.
     """
     engine = create_engine(str(settings.agent_database_url), pool_pre_ping=True)
     reader = create_engine(str(settings.reader_database_url), pool_pre_ping=True)
     try:
         tables = _reflect_management(engine)
-    except MissingManagementTablesError:
+    except (MissingManagementTablesError, SQLAlchemyError):
         engine.dispose()
         reader.dispose()
         raise

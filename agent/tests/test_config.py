@@ -48,3 +48,13 @@ def test_a_database_url_that_is_not_postgresql_is_refused(
 
     with pytest.raises(ConfigurationError, match="AGENT_DATABASE_URL"):
         load_settings()
+
+
+def test_an_invalid_setting_never_shows_its_value(environment: pytest.MonkeyPatch) -> None:
+    environment.setenv("AGENT_DATABASE_URL", "mysql://fumbo_agent:S3cretPassw0rd@db/fumbo")
+
+    with pytest.raises(ConfigurationError) as caught:
+        load_settings()
+
+    assert "S3cretPassw0rd" not in str(caught.value)
+    assert "S3cretPassw0rd" not in str(caught.value.__cause__)

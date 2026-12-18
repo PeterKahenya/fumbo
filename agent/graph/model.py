@@ -23,7 +23,7 @@ from config import ConfigurationError, Environment
 
 FAKE_PROVIDER = "fake"
 MODEL_TIMEOUT_SECONDS = 300  # a long section of a document can take minutes to answer
-MODEL_MAX_RETRIES = 3
+MODEL_MAX_RETRIES = 3  # rides out brief provider outages without stalling a run for long
 
 
 def make_model(spec: str, environment: Environment) -> BaseChatModel:
@@ -60,7 +60,11 @@ def make_model(spec: str, environment: Environment) -> BaseChatModel:
             timeout=MODEL_TIMEOUT_SECONDS,
             max_retries=MODEL_MAX_RETRIES,
         )
-    except (ValueError, ImportError) as e:
+    except ImportError as e:
+        raise ConfigurationError(
+            f"The model {spec!r} needs a package that isn't installed: {e}"
+        ) from e
+    except ValueError as e:
         raise ConfigurationError(
             f"The model {spec!r} names an unknown provider {provider!r}: {e}"
         ) from e

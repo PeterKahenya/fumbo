@@ -7,7 +7,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langchain_openai import ChatOpenAI
 
 from config import ConfigurationError
-from graph.model import make_model
+from graph.model import MODEL_MAX_RETRIES, MODEL_TIMEOUT_SECONDS, make_model
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "models"
 TWO_TURNS = f"fake:{FIXTURES / 'two-turns.json'}"
@@ -70,14 +70,18 @@ def test_an_openai_model_is_built_with_a_timeout_and_retries(
 
     assert isinstance(model, ChatOpenAI)
     assert model.model_name == "gpt-5.6-luna"
-    assert model.request_timeout is not None
-    assert model.max_retries is not None
-    assert model.max_retries > 0
+    assert model.request_timeout == MODEL_TIMEOUT_SECONDS
+    assert model.max_retries == MODEL_MAX_RETRIES
 
 
 def test_an_unknown_provider_stops_start_up() -> None:
     with pytest.raises(ConfigurationError, match="unknown provider 'nope'"):
         make_model("nope:model", environment="test")
+
+
+def test_a_provider_whose_package_is_not_installed_is_named() -> None:
+    with pytest.raises(ConfigurationError, match="needs a package that isn't installed"):
+        make_model("anthropic:claude-x", environment="test")
 
 
 def test_a_model_without_a_provider_is_refused() -> None:

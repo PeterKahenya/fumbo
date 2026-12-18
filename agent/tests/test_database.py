@@ -5,19 +5,9 @@ import re
 import pytest
 from sqlalchemy import text
 
-from config import Settings, load_settings
+from config import Settings
 from database import MissingManagementTablesError, open_database
-from tests.conftest import Connection, database_url
-
-
-@pytest.fixture
-def settings(postgresql: Connection) -> Settings:
-    return load_settings().model_copy(
-        update={
-            "agent_database_url": database_url(postgresql, "fumbo_agent"),
-            "reader_database_url": database_url(postgresql, "fumbo_reader"),
-        }
-    )
+from tests.conftest import Connection
 
 
 def test_the_management_tables_are_found(settings: Settings) -> None:
