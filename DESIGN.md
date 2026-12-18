@@ -591,7 +591,7 @@ The interface should feel like a **financial terminal that anyone can read**: da
 - **Dense, not cramped.** Show a lot at once: four to six stat tiles in a row, tables with 36 px rows, charts packed into a grid with 8 px gutters. Whitespace comes from consistent gaps, not from large empty areas.
 - **Square and quiet.** Near-black neutrals with no tint, hairline borders, 2 px and 4 px corners, no gradients on surfaces and almost no shadow. The data supplies the colour.
 - **Figures first.** Every number is set in Geist Mono with tabular figures and a slashed zero, so columns line up and 0 is never mistaken for O.
-- **Plain language everywhere.** No screen shows SQL, column types, IDs or code-style names, not even to admins. Fumbo describes what it is about to do in words.
+- **Plain language everywhere.** No screen shows SQL, column types, IDs or code-style names, not even to admins. Tables and columns are shown by their readable names ("Exchange rates"), never their stored ones. Fumbo describes what it is about to do in words.
 - **Alive where work happens.** Runs show their progress as it happens: what the agent is doing now, the values it has read, a running log. Everything else is still.
 - **People stay in control.** Approvals, rollback and provenance are part of the design, not hidden settings. A person can always see what changed, where a value came from, and undo it.
 
@@ -687,8 +687,9 @@ Animate `transform` and `opacity`, colour for state changes, and the stroke offs
 - **Plain language, always:** never show SQL, queries, column types, IDs, table or column names in code style, or error stack traces. Describe a column by what it holds and how it is written ("number, 4 decimals", "the day it applies to"). Name tables as people say them: "Exchange rates", not `exchange_rates`.
 - **Capitalisation:** sentence case for every heading, button, label, menu item and table header (headers are then set in capitals by style, not typed that way). British English spelling: colour, organise, cancelled.
 - **Terminology:** *data table* (not dataset, entity or schema); *task* is what to read and when; a *run* is one go of a task; an *approval* is a change waiting for an admin; a *source* is the document or page a task reads; the *watched folder* (the spec's watched location) is where new files arrive. Roles are *superuser*, *admin* and *explorer*. The agent is called *Fumbo* in the interface, both when it reads sources ("Fumbo wants to create a table") and when it answers in Ask, never "the AI", "the bot" or "the model". *Roll back* is the verb and *rollback* the noun; *re-run* has a hyphen.
-- **Run states, exactly these words:** Waiting to start, Running, Waiting for approval, Completed, Failed, Rolled back, Cancelled. A run that reaches its time limit is Failed. Cancelled is a run that was still waiting to start when its task was deleted.
-- **Approval outcomes, exactly these words:** Waiting for a decision, Approved, Rejected, Timed out. A change that times out is treated as rejected, and the run carries on without it.
+- **Run states, exactly these words:** Waiting to start, Running, Waiting for approval, Completed, Failed, Rolled back, Cancelled. A run that reaches its time limit is Failed. Cancelled is a run an admin stopped, or one still waiting to start when its task was deleted. Name a run by its task and number: "CBK weekly bulletin #148".
+- **Rollbacks:** while one is going, the run shows "Rolling back". When later runs block part of it, the run keeps its state and shows "Partly rolled back", with what stays and which runs block it.
+- **Approval outcomes, exactly these words:** Waiting for a decision, Approved, Rejected, Timed out, Cancelled. A change that times out is treated as rejected, and the run carries on without it. A change is Cancelled when an admin cancels its run before anyone decides.
 - **Button and action labels:** a verb phrase naming the outcome: "Run now", "Re-run", "Edit task", "Roll back run", "Approve", "Reject", "Give feedback", "Pin to dashboard", "Create task". Never "OK", "Submit" or "Yes".
 - **Approvals:** the title says what will happen in words: "Create a table: Exchange rates", "Correct 4 exchange rates for 11 December", "Remove the Notes column from Domestic debt". The body shows the values as they are stored now beside what the source says, names the page they came from, and says what happens if the approval times out.
 - **Empty, loading and error states:** say what belongs here and how to get it ("No runs yet. Runs appear here when a task starts."). Errors say what failed and what to do next ("The source page could not be reached. Re-run when the site is back."), never just "Something went wrong".
@@ -708,7 +709,7 @@ Each component below has tokens in the front matter; the notes cover what tokens
 
 **Tables.** Full width inside a card, header row on the inset colour, rows divided by 1 px lines, no zebra stripes, a #141414 hover. Text columns align left, figures align right in Geist Mono, codes (USD, KE0000001234) in muted mono before the name. Changed values awaiting approval sit on the amber tint; selected cells on the blue tint. Long tables get a sticky header; wide tables scroll inside the card.
 
-**Run status.** A 7 px mark, then the word, never colour alone. Running: a blue circle that pulses, followed by three bouncing dots. Waiting for approval: an amber square. Completed: a green square. Failed: a red square. Waiting to start: a circle outlined in hint grey. Cancelled: a short grey dash. Rolled back: the ↺ glyph. Approval outcomes use the same system: waiting is an amber square, approved a green square, rejected a grey ✕, and timed out a square outlined in serious orange.
+**Run status.** A 7 px mark, then the word, never colour alone. Running: a blue circle that pulses, followed by three bouncing dots. Waiting for approval: an amber square. Completed: a green square. Failed: a red square. Waiting to start: a circle outlined in hint grey. Cancelled: a short grey dash. Rolled back: the ↺ glyph. Approval outcomes use the same system: waiting is an amber square, approved a green square, rejected a grey ✕, timed out a square outlined in serious orange, and cancelled the grey dash.
 
 **Provenance.** Hovering, focusing or clicking any stored value opens a tooltip with the data table and column, whether the value was revised, the source and its date, when it was retrieved, and the run that stored it. Every figure in the app can be traced this way.
 
@@ -755,12 +756,4 @@ The pictures in `design/screens/` come from the prototype. Where they and this f
 - Changes show ▲ and ▼ without a sign; they should show ↗ or ↘ and a + or − sign.
 - "Roll back run" on the run summary is orange; it should be a secondary button, with the danger button in the confirming dialog.
 - The live run's dot chart uses colour alone; it should use the shapes described under Components.
-
-Some things the screens show are not yet in the spec or the architecture. Build them only once the documents cover them:
-
-- **Run numbers** such as "#148". Runs have no number yet; until they do, name a run by its task and start time.
-- **Readable names** for data tables and columns, such as "Exchange rates". Only the stored name and a description are recorded today.
-- **The live run's plan and pages**: the plan steps, "Step 4 of 10", the dots for each value on each page, and the page each new value came from. Run events don't carry these yet.
-- **Cancelling a run that is running.** Only a run that is waiting to start can end as Cancelled.
-- **Password reset for an existing user** ("Forgot your password?" on sign-in). A superuser can set a temporary password only when adding a user.
-- **A rollback in progress, blocked or partial.** The architecture plans rollbacks that can be partly blocked by later runs; the screens don't show that yet.
+- No screen shows a rollback in progress or a partial one; use the wording under Voice & Content Strategy.
