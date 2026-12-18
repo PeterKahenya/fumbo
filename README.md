@@ -17,23 +17,23 @@ An AI agent reads any source an admin points it at, such as a PDF bulletin, a sp
 - **Works with any source.** No source-specific setup. When a source adds or changes fields, the agent adapts the tables instead of breaking.
 - **People stay in control.** New tables, changes that remove or alter data, and revised figures wait for an admin's approval. Any run can be rolled back.
 - **Nothing is hidden.** Every run can be followed live, its history is kept, and every stored value can be traced to the source and run it came from.
-- **Explore, then ask.** Explorers browse tables and dashboards with charts chosen to fit the data. They can also ask questions in plain language and get answers as text, charts or tables.
+- **Explore, then ask.** Explorers browse tables and dashboards with charts chosen to fit the data. They can also ask questions in plain language and get answers as text, charts, tables or other interface elements generated for the question.
 
 Fumbo has two kinds of user. **Admins** set up the system and the extraction tasks, watch runs, approve changes and decide who sees which data. **Explorers** use the data. A superuser also manages users.
 
 ## What it will look like
 
-Dark, dense and square, in the spirit of a financial terminal: near-black neutrals, 4 px corners, Geist for text and Geist Mono with a slashed zero for figures. Chart series use eight colours in a fixed order; blue means up and red means down. Status colours always come with a word and a mark, never colour alone.
+Dark, dense and square, in the spirit of a financial terminal: near-black neutrals, 2 px and 4 px corners, Geist for text and Geist Mono with a slashed zero for figures. Chart series use eight colours in a fixed order; blue means up and red means down. Status colours always come with a word and a mark, never colour alone.
 
-Everything is in plain language. No screen shows SQL, column types or code-style names, even to admins. An approval says what will change, with the old and new values and the page they came from. The live run screen is the busiest: it shows what the agent is doing now, fills in a dot for every value it reads from each page, and keeps a running log.
+Everything is in plain language. No screen shows SQL, column types or code-style names, even to admins. An approval says what will change, with the old and new values and the page they came from. The live run screen is the busiest: it shows what Fumbo is doing now, fills in a dot for every value it reads from each page, and keeps a running log.
 
-**The full design is on a canvas:** every screen, clickable with sample data, plus the visual direction and the logo.
+**The full design is on a canvas:** every screen, clickable with sample data, plus the visual direction and the logo. The link opens only for people it has been shared with. Where the canvas or the pictures below differ from `DESIGN.md`, `DESIGN.md` wins.
 
 **→ [Open the Fumbo design canvas](https://claude.ai/artifact/USop8P66p85kZfkLsthPsk)**
 
 <table>
   <tr>
-    <td width="33%"><a href="design/screens/live-run.png"><img src="design/screens/live-run.png" alt="A live run"></a><br><b>A live run</b>: the agent reading the weekly bulletin, page by page</td>
+    <td width="33%"><a href="design/screens/live-run.png"><img src="design/screens/live-run.png" alt="A live run"></a><br><b>A live run</b>: Fumbo reading the weekly bulletin, page by page</td>
     <td width="33%"><a href="design/screens/approval.png"><img src="design/screens/approval.png" alt="An approval"></a><br><b>An approval</b>: revised figures, old against new</td>
     <td width="33%"><a href="design/screens/run-summary.png"><img src="design/screens/run-summary.png" alt="A run summary"></a><br><b>A run summary</b>: what changed, with rollback</td>
   </tr>
@@ -78,7 +78,7 @@ fumbo/
 └── README.md
 ```
 
-`agent/`, `service/`, `web/` and `deploy/` arrive with the code, laid out as in the architecture (§3).
+`agent/`, `service/`, `web/`, `deploy/`, `.github/workflows/`, `compose.yaml` and `.env.example` arrive with the code, laid out as in the architecture (§3).
 
 ## License
 

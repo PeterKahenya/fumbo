@@ -26,7 +26,7 @@ Wherever the product is named (the sidebar, the sign-in and setup pages, documen
 | File | What it is | Where it goes |
 | --- | --- | --- |
 | `logo/fumbo-logo.svg` | The logo in `currentColor`, with `-black` and `-white` copies | Sidebar, sign-in and setup pages, README |
-| `logo/fumbo-mark.svg` | The mark in `currentColor`, with `-black` and `-white` copies | A `Logo` component in `web/components/ui/`, the assistant's avatar, docs |
+| `logo/fumbo-mark.svg` | The mark in `currentColor`, with `-black` and `-white` copies | A `Logo` component in `web/components/ui/Logo.tsx`, the assistant's avatar, docs |
 | `logo/png/*.png` | Transparent PNGs: mark 1024 px, logo 2048 px wide | Documents and slides |
 | `icons/favicon.ico` | 16, 32 and 48 px, drawn on the pixel grid | `web/app/favicon.ico` |
 | `icons/icon.svg` | The 16 px drawing as a vector, sharp on high-density screens | `web/app/icon.svg` |
@@ -34,6 +34,8 @@ Wherever the product is named (the sidebar, the sign-in and setup pages, documen
 | `icons/icon-192.png`, `icons/icon-512.png` | The tile with 12.5% corners | `web/public/`, listed in the web manifest |
 | `icons/icon-maskable-512.png` | Full bleed, with the mark inside the 80% safe circle | `web/public/`, manifest `purpose: "maskable"` |
 | `icons/avatar-1024.png` | Safe to crop to a circle | GitHub, chat and email avatars |
+
+`currentColor` only takes the text colour when the SVG is inline. In the app, copy the paths into `web/components/ui/Logo.tsx` instead of loading the file with `<img>` or `next/image`, which would draw it black. Use the `-white` copy wherever the file is loaded as an image.
 
 Next.js picks up `favicon.ico`, `icon.svg` and `apple-icon.png` by name from `web/app/`. The manifest (`web/app/manifest.ts`) lists the rest:
 
@@ -45,6 +47,14 @@ icons: [
   { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
   { src: "/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
 ],
+```
+
+`web/proxy.ts` sends visitors without a session to `/login`, so its matcher must leave these files out, or the browser gets a redirect instead of an icon:
+
+```ts
+export const config = {
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|apple-icon.png|manifest.webmanifest|icon-.*\\.png|healthz).*)"],
+};
 ```
 
 ## Rebuilding

@@ -146,6 +146,10 @@ fumbo/
 ├── docs/
 │   ├── spec.md
 │   └── architecture.md
+├── design/
+│   ├── brand/              # logo, mark and app icons, with the usage rules
+│   └── screens/            # pictures of the main screens
+├── DESIGN.md               # the design system: tokens and rules for the interface
 ├── .github/workflows/      # CI (§10.2)
 ├── compose.yaml            # development environment (§8)
 ├── .env.example
@@ -161,6 +165,7 @@ The App Router layout: `app/` holds routing only, and everything shared lives in
 web/
 ├── app/                          # routing only: pages, layouts, route handlers
 │   ├── layout.tsx  globals.css  error.tsx  not-found.tsx
+│   ├── favicon.ico  icon.svg  apple-icon.png  manifest.ts   # from design/brand/icons/
 │   ├── healthz/route.ts
 │   ├── (public)/login/page.tsx
 │   ├── (public)/signup/page.tsx
@@ -184,13 +189,12 @@ web/
 │   ├── stores/                   # zustand stores
 │   ├── providers/                # SWRConfig, session context
 │   └── utils/                    # formatting and other helpers
-├── public/
+├── public/                       # icon-192.png, icon-512.png, icon-maskable-512.png
 ├── __tests__/                    # Vitest, mirrors app/, components/ and lib/
 ├── e2e/                          # Playwright
-├── proxy.ts                      # Next.js 16 proxy (formerly middleware): sign-in redirects
+├── proxy.ts                      # Next.js 16 proxy (formerly middleware): sign-in redirects; its matcher skips the icons and manifest
 ├── next.config.ts  tsconfig.json  eslint.config.mjs  postcss.config.mjs
 ├── vitest.config.mts  playwright.config.ts
-├── design.md                     # visual design tokens
 ├── package.json  package-lock.json  Dockerfile
 ```
 
