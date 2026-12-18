@@ -4,7 +4,7 @@ The logo and the app icons. `build_brand.py` draws every file here from geometry
 
 | Mark | Logo |
 | --- | --- |
-| <img src="logo/fumbo-mark-black.svg" height="64" alt="Fumbo mark"> | <img src="logo/fumbo-logo-black.svg" height="64" alt="Fumbo logo"> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="logo/fumbo-mark-white.svg"><img src="logo/fumbo-mark-black.svg" height="64" alt="Fumbo mark"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="logo/fumbo-logo-white.svg"><img src="logo/fumbo-logo-black.svg" height="64" alt="Fumbo logo"></picture> |
 
 ## The idea
 
@@ -34,7 +34,6 @@ Wherever the product is named (the sidebar, the sign-in and setup pages, documen
 | `icons/icon-192.png`, `icons/icon-512.png` | The tile with 12.5% corners | `web/public/`, listed in the web manifest |
 | `icons/icon-maskable-512.png` | Full bleed, with the mark inside the 80% safe circle | `web/public/`, manifest `purpose: "maskable"` |
 | `icons/avatar-1024.png` | Safe to crop to a circle | GitHub, chat and email avatars |
-| `board/` | The script and template behind the "Logo and icon" board on the design canvas | See `design/README.md` |
 
 Next.js picks up `favicon.ico`, `icon.svg` and `apple-icon.png` by name from `web/app/`. The manifest (`web/app/manifest.ts`) lists the rest:
 
