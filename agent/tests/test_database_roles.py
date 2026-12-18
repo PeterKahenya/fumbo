@@ -37,6 +37,7 @@ def rates(connect_as: ConnectAs) -> Connection:
 
 
 def make_task(postgresql: Connection) -> str:
+    """Insert a task as the database superuser, commit it, and return its id."""
     row = postgresql.execute(
         "INSERT INTO management.tasks (name, source, source_url, trigger)"
         " VALUES ('CBK weekly bulletin', 'web_page', 'https://www.centralbank.go.ke/', 'one_off')"
@@ -105,17 +106,22 @@ def test_the_reader_must_name_the_schema_of_every_table(connect_as: ConnectAs) -
         reader.execute("SELECT * FROM rates")
 
 
+def test_the_reader_cannot_read_management_tables(connect_as: ConnectAs) -> None:
+    reader = connect_as("fumbo_reader")
+
+    with pytest.raises(errors.InsufficientPrivilege):
+        reader.execute("SELECT * FROM management.users")
+
+
 @pytest.mark.parametrize(
-    ("schema", "table"),
-    [("management", "users"), ("data_archive", "old_rates"), ("langgraph", "checkpoints")],
+    ("schema", "table"), [("data_archive", "old_rates"), ("langgraph", "checkpoints")]
 )
-def test_the_reader_cannot_read_outside_the_data_schema(
+def test_the_reader_cannot_read_the_agents_other_schemas(
     connect_as: ConnectAs, schema: str, table: str
 ) -> None:
-    if schema != "management":
-        connect_as("fumbo_agent").execute(
-            psycopg.sql.SQL("CREATE TABLE {} (x int)").format(psycopg.sql.Identifier(schema, table))
-        )
+    connect_as("fumbo_agent").execute(
+        psycopg.sql.SQL("CREATE TABLE {} (x int)").format(psycopg.sql.Identifier(schema, table))
+    )
     reader = connect_as("fumbo_reader")
 
     with pytest.raises(errors.InsufficientPrivilege):

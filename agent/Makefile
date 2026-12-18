@@ -1,3 +1,6 @@
+# The tests start their own PostgreSQL 18 with pytest-postgresql, so PostgreSQL 18's
+# binaries (pg_ctl) must be on the PATH.
+
 .DEFAULT_GOAL := help
 
 UV := uv run --locked
