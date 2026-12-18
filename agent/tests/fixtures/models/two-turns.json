@@ -1,0 +1,9 @@
+{
+  "turns": [
+    {
+      "content": "I will read the first section.",
+      "tool_calls": [{ "id": "call_1", "name": "read_source", "args": { "section": 1 } }]
+    },
+    { "content": "Done." }
+  ]
+}
