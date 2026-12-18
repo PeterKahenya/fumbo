@@ -1,0 +1,166 @@
+-- STAND-IN for the service's Alembic migrations, used only by the agent's tests.
+--
+-- The agent never creates management tables: it expects the service to have run its
+-- migrations, and reflects the tables at start-up. Until the service exists, this file
+-- creates the tables the agent needs, in the shapes of architecture §4.2 and with the
+-- agent grants of §4.1. It grows as the agent does. When the service's migrations
+-- exist, the agent's tests apply them instead and this file is deleted.
+
+SET ROLE fumbo_owner;
+SET search_path = management;
+
+-- Types -------------------------------------------------------------------------------------
+
+CREATE TYPE user_role        AS ENUM ('superuser', 'admin', 'explorer');
+CREATE TYPE table_visibility AS ENUM ('all', 'granted');
+CREATE TYPE task_source      AS ENUM ('file', 'web_page', 'watched');
+CREATE TYPE trigger_kind     AS ENUM ('one_off', 'recurring', 'file_arrival');
+CREATE TYPE file_origin      AS ENUM ('upload', 'watched');
+CREATE TYPE file_status      AS ENUM ('new', 'handled', 'unhandled', 'ignored');
+CREATE TYPE source_kind      AS ENUM ('file', 'web_page');
+CREATE TYPE run_trigger      AS ENUM ('one_off', 'recurring', 'file_arrival', 'rerun');
+CREATE TYPE run_status       AS ENUM ('queued', 'running', 'awaiting_approval', 'completed',
+                                      'failed', 'rolled_back', 'cancelled');
+CREATE TYPE run_event_type   AS ENUM ('status', 'message', 'tool_call', 'tool_result', 'plan',
+                                      'values', 'approval', 'error', 'summary', 'rollback');
+
+-- Users and settings ------------------------------------------------------------------------
+
+CREATE TABLE users (
+    id                   uuid PRIMARY KEY DEFAULT uuidv7(),
+    email                text NOT NULL UNIQUE CHECK (email = lower(email)),
+    password_hash        text NOT NULL,
+    role                 user_role NOT NULL DEFAULT 'explorer',
+    is_active            boolean NOT NULL DEFAULT true,
+    must_change_password boolean NOT NULL DEFAULT false,
+    session_version      integer NOT NULL DEFAULT 1,
+    last_login_at        timestamptz,
+    created_at           timestamptz NOT NULL DEFAULT now(),
+    updated_at           timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX users_one_superuser ON users (role) WHERE role = 'superuser';
+
+CREATE TABLE system_settings (
+    id                        smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    is_setup_complete         boolean NOT NULL DEFAULT false,
+    setup_completed_at        timestamptz,
+    self_signup_enabled       boolean NOT NULL DEFAULT false,
+    watch_interval_seconds    integer NOT NULL DEFAULT 60,
+    approval_timeout_minutes  integer NOT NULL DEFAULT 60,
+    email_on_approval_needed  boolean NOT NULL DEFAULT true,
+    email_on_run_failed       boolean NOT NULL DEFAULT true,
+    email_on_approval_timeout boolean NOT NULL DEFAULT true,
+    email_on_unhandled_file   boolean NOT NULL DEFAULT true,
+    new_table_visibility      table_visibility NOT NULL DEFAULT 'granted',
+    home_dashboard_id         uuid,  -- references dashboards once the service has them (F20)
+    updated_by                uuid REFERENCES users (id),
+    updated_at                timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO system_settings DEFAULT VALUES;
+
+-- Files, tasks and sources ------------------------------------------------------------------
+
+CREATE TABLE files (
+    id            uuid PRIMARY KEY DEFAULT uuidv7(),
+    origin        file_origin NOT NULL,
+    path          text NOT NULL,
+    original_name text NOT NULL,
+    sha256        text NOT NULL,
+    size_bytes    bigint NOT NULL,
+    mime_type     text,
+    status        file_status NOT NULL DEFAULT 'new',
+    uploaded_by   uuid REFERENCES users (id),
+    discovered_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (origin, path, sha256)
+);
+
+CREATE TABLE tasks (
+    id                   uuid PRIMARY KEY DEFAULT uuidv7(),
+    name                 text NOT NULL,
+    description          text NOT NULL DEFAULT '',
+    source               task_source NOT NULL,
+    upload_id            uuid REFERENCES files (id),
+    source_path          text,
+    source_url           text,
+    watch_pattern        text,
+    trigger              trigger_kind NOT NULL,
+    cron                 text,
+    timezone             text NOT NULL DEFAULT 'UTC',
+    next_run_at          timestamptz,
+    last_run_number      integer NOT NULL DEFAULT 0,
+    special_instructions text NOT NULL DEFAULT '',
+    is_enabled           boolean NOT NULL DEFAULT true,
+    created_by           uuid REFERENCES users (id),
+    created_at           timestamptz NOT NULL DEFAULT now(),
+    updated_at           timestamptz NOT NULL DEFAULT now(),
+    deleted_at           timestamptz,
+    CONSTRAINT tasks_file_arrival_iff_watched CHECK ((trigger = 'file_arrival') = (source = 'watched')),
+    CONSTRAINT tasks_watched_has_pattern      CHECK (source <> 'watched' OR watch_pattern IS NOT NULL),
+    CONSTRAINT tasks_recurring_has_cron       CHECK (trigger <> 'recurring' OR cron IS NOT NULL),
+    CONSTRAINT tasks_web_page_has_url         CHECK (source <> 'web_page' OR source_url IS NOT NULL),
+    CONSTRAINT tasks_file_has_one_location    CHECK (source <> 'file' OR num_nonnulls(upload_id, source_path) = 1)
+);
+CREATE UNIQUE INDEX tasks_name_unique ON tasks (name) WHERE deleted_at IS NULL;
+
+CREATE TABLE sources (
+    id            uuid PRIMARY KEY DEFAULT uuidv7(),
+    kind          source_kind NOT NULL,
+    origin_uri    text NOT NULL,
+    sha256        text NOT NULL,
+    snapshot_path text NOT NULL,
+    mime_type     text,
+    size_bytes    bigint NOT NULL,
+    sections      jsonb NOT NULL DEFAULT '[]',
+    retrieved_at  timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (sha256, origin_uri)
+);
+
+-- Runs --------------------------------------------------------------------------------------
+
+CREATE TABLE runs (
+    id                  uuid PRIMARY KEY DEFAULT uuidv7(),
+    task_id             uuid NOT NULL REFERENCES tasks (id),
+    number              integer NOT NULL,
+    trigger             run_trigger NOT NULL,
+    trigger_file_id     uuid REFERENCES files (id),
+    rerun_of_id         uuid REFERENCES runs (id),
+    triggered_by        uuid REFERENCES users (id),
+    source_id           uuid REFERENCES sources (id),
+    status              run_status NOT NULL DEFAULT 'queued',
+    queued_at           timestamptz NOT NULL DEFAULT now(),
+    dispatched_at       timestamptz,
+    started_at          timestamptz,
+    heartbeat_at        timestamptz,
+    recoveries          integer NOT NULL DEFAULT 0,
+    cancel_requested_at timestamptz,
+    cancelled_by        uuid REFERENCES users (id),
+    finished_at         timestamptz,
+    error               text,
+    summary             jsonb,
+    UNIQUE (task_id, number)
+);
+CREATE UNIQUE INDEX runs_one_active_per_task ON runs (task_id)
+    WHERE status IN ('running', 'awaiting_approval') OR (status = 'queued' AND dispatched_at IS NOT NULL);
+CREATE INDEX runs_status_queued_at ON runs (status, queued_at);
+CREATE INDEX runs_task_queued_at   ON runs (task_id, queued_at DESC);
+
+CREATE TABLE run_events (
+    id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    run_id     uuid NOT NULL REFERENCES runs (id),
+    seq        integer NOT NULL,
+    type       run_event_type NOT NULL,
+    payload    jsonb NOT NULL DEFAULT '{}',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (run_id, seq)
+);
+
+-- The agent's grants (architecture §4.1) ----------------------------------------------------
+
+GRANT SELECT (id, email, role, is_active) ON users TO fumbo_agent;
+GRANT SELECT ON system_settings TO fumbo_agent;
+GRANT SELECT, UPDATE (next_run_at, last_run_number) ON tasks TO fumbo_agent;
+GRANT SELECT, INSERT, UPDATE ON files, sources, runs, run_events TO fumbo_agent;
+GRANT REFERENCES ON runs TO fumbo_agent;
+
+RESET search_path;
+RESET ROLE;

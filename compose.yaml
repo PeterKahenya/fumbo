@@ -1,0 +1,30 @@
+# Development environment (architecture §8).
+#
+# For now this runs the backing services only. The application services (migrate,
+# service, worker, beat, web) join as their skeletons land; the worker and beat wait
+# for the service's migrations, because the agent expects the management tables to
+# exist and never creates them.
+
+name: fumbo
+
+services:
+  db:
+    image: postgres:18
+    environment: { POSTGRES_DB: fumbo, POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres }
+    ports: ["5432:5432"]
+    volumes:
+      - pg-data:/var/lib/postgresql          # PostgreSQL 18 images keep data under this directory
+      - ./deploy/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck: { test: pg_isready -U postgres -d fumbo, interval: 5s, retries: 10 }
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck: { test: redis-cli ping, interval: 5s, retries: 10 }
+
+  mailpit:
+    image: axllent/mailpit
+    ports: ["8025:8025", "1025:1025"]       # web UI, SMTP
+
+volumes:
+  pg-data:

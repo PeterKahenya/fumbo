@@ -340,7 +340,7 @@ Beat only talks to Redis and has no database role.
 Grants on management tables live in Alembic migrations, which run as `fumbo_owner`. Everything that needs a superuser or the agent's own role lives in `deploy/postgres/init.sql` in development and in the database bootstrap in Kubernetes:
 - creating the roles and the four schemas, with `data`, `data_archive` and `langgraph` owned by `fumbo_agent`;
 - `GRANT USAGE ON SCHEMA data TO fumbo_reader` and `ALTER DEFAULT PRIVILEGES FOR ROLE fumbo_agent IN SCHEMA data GRANT SELECT ON TABLES TO fumbo_reader`, so every table the agent creates is readable through the reader role with no extra step;
-- revoking `EXECUTE` from `PUBLIC` on built-in functions that run SQL passed as text or dump whole tables (`query_to_xml`, `query_to_xml_and_xmlschema`, `table_to_xml`, `schema_to_xml`, `database_to_xml`, `cursor_to_xml` and their variants, and `ts_stat`), and `SELECT` on `pg_stats` and `pg_stats_ext`, which expose sample values. This backs up the SQL check (§6.3).
+- revoking `EXECUTE` from `PUBLIC` on built-in functions that run SQL passed as text or dump whole tables (`query_to_xml`, `query_to_xml_and_xmlschema`, `table_to_xml`, `schema_to_xml`, `database_to_xml`, `cursor_to_xml` and their variants, and `ts_stat`), and `SELECT` on `pg_stats`, `pg_stats_ext` and `pg_stats_ext_exprs`, which expose sample values. This backs up the SQL check (§6.3).
 
 ### 4.2 Management database ERD
 
@@ -1331,7 +1331,7 @@ The agent creates notifications for each active admin, including the superuser, 
 |---|---|---|---|
 | `db` | `postgres:18` | 5432 | Database; `deploy/postgres/init.sql` creates the roles and schemas |
 | `redis` | `redis:7-alpine` | 6379 | Broker, results, pub/sub |
-| `mailpit` | `axllent/mailpit` | 8025 (UI) | Catches notification email (SMTP on `mailpit:1025`) |
+| `mailpit` | `axllent/mailpit` | 8025 (UI), 1025 (SMTP) | Catches notification email (SMTP on `mailpit:1025`, or `localhost:1025` from the host) |
 | `migrate` | `service` (dev target) | — | `alembic upgrade head` + `cli.py bootstrap`, then exits |
 | `service` | `service` (dev target) | 8000 | `uvicorn --reload` |
 | `worker` | `agent` (dev target) | — | Celery worker on queues `runs,default`, reloaded by `watchfiles` |
@@ -1428,7 +1428,7 @@ volumes:
 | `MIGRATION_DATABASE_URL`, `SUPERUSER_EMAIL`, `SUPERUSER_PASSWORD` | migrate |
 | `SERVICE_DATABASE_URL`, `READER_DATABASE_URL`, `JWT_SECRET`, `ASSISTANT_MODEL` | service |
 | `AGENT_DATABASE_URL`, `READER_DATABASE_URL`, `EXTRACTION_MODEL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `EMAIL_FROM` | agent |
-| `REDIS_URL`, `FILES_ROOT`, `PUBLIC_BASE_URL`, the provider's API key (for example `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`) | service and agent |
+| `ENVIRONMENT` (`development`, `test` or `production`), `REDIS_URL`, `FILES_ROOT`, `PUBLIC_BASE_URL`, the provider's API key (for example `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`) | service and agent |
 | `SERVICE_URL` | web |
 
 **Everyday use**
