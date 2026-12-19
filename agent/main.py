@@ -25,6 +25,8 @@ RUNS_QUEUE_TASKS = ("runs.execute", "runs.resume", "runs.rollback")  # the long-
 # redelivered to a second worker.
 VISIBILITY_TIMEOUT_SECONDS = 3 * 60 * 60
 
+TASK_MODULES = ("tasks.runs",)
+
 
 def create_app(settings: Settings) -> Celery:
     """Build the Celery application from the settings.
@@ -42,7 +44,7 @@ def create_app(settings: Settings) -> Celery:
     Returns:
         The configured application.
     """
-    app = Celery("fumbo_agent")
+    app = Celery("fumbo_agent", include=list(TASK_MODULES))
     app.conf.update(
         broker_url=str(settings.redis_url),
         broker_connection_retry_on_startup=True,

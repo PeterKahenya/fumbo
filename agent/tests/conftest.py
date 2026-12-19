@@ -17,6 +17,9 @@ from psycopg.rows import TupleRow
 from pytest_postgresql import factories
 
 from config import Settings
+from database import Database, open_database
+from runtime import Runtime
+from tests.doubles import RecordingPublisher, RecordingSender
 
 TESTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TESTS_DIR.parents[1]
@@ -90,3 +93,34 @@ def restore_root_logging() -> Iterator[None]:
     handlers, level = root.handlers[:], root.level
     yield
     root.handlers, root.level = handlers, level
+
+
+@pytest.fixture
+def database(settings: Settings) -> Iterator[Database]:
+    """The agent's engines and reflected management tables for this test's database."""
+    opened = open_database(settings)
+    yield opened
+    opened.dispose()
+
+
+@pytest.fixture
+def publisher() -> RecordingPublisher:
+    """Records what would be published to Redis."""
+    return RecordingPublisher()
+
+
+@pytest.fixture
+def sender() -> RecordingSender:
+    """Records the Celery tasks that would be sent."""
+    return RecordingSender()
+
+
+@pytest.fixture
+def runtime(
+    settings: Settings,
+    database: Database,
+    publisher: RecordingPublisher,
+    sender: RecordingSender,
+) -> Runtime:
+    """Everything a task needs, with Redis and the broker replaced by recorders."""
+    return Runtime(settings=settings, database=database, publisher=publisher, sender=sender)

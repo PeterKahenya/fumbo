@@ -104,3 +104,11 @@ def test_celery_logs_json_at_the_level_it_was_started_with() -> None:
     root = logging.getLogger()
     assert root.level == logging.WARNING
     assert isinstance(root.handlers[0].formatter, JsonFormatter)
+
+
+def test_the_worker_registers_the_task_names_the_service_sends() -> None:
+    app = create_app(load_settings())
+
+    app.loader.import_default_modules()
+
+    assert {"runs.dispatch", "runs.execute"} <= set(app.tasks)

@@ -1,0 +1,145 @@
+"""What the agent's tasks work with, and units of work whose side effects wait for commit.
+
+A task gets a `Runtime`: the settings, the database, a publisher for live run events
+and a sender for Celery tasks. Inside `unit_of_work`, publishing and sending are
+held back until the transaction commits, so a viewer never sees an event that was
+rolled back and a task is never sent for a row that doesn't exist.
+"""
+
+import logging
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import Protocol
+
+import redis
+from celery import Celery, current_app
+from sqlalchemy import Connection
+
+from config import Settings, load_settings
+from database import Database, ManagementTables, open_database
+
+logger = logging.getLogger(__name__)
+
+
+class Publisher(Protocol):
+    """Publishes a message to live viewers on a channel."""
+
+    def publish(self, channel: str, message: str) -> None:
+        """Publish `message` on `channel`."""
+
+
+class Sender(Protocol):
+    """Sends a Celery task by name."""
+
+    def send(self, name: str, *args: str) -> None:
+        """Send the task called `name` with string arguments."""
+
+
+class RedisPublisher:
+    """Publish on Redis pub/sub. A failure is logged, never raised.
+
+    Events are stored before they're published, and a viewer that misses one reads
+    it from the backlog when it reconnects, so a Redis outage mustn't fail a run.
+    """
+
+    def __init__(self, client: redis.Redis) -> None:
+        """Wrap a Redis client."""
+        self._client = client
+
+    def publish(self, channel: str, message: str) -> None:
+        """Publish `message` on `channel`, logging rather than raising if Redis is down."""
+        try:
+            self._client.publish(channel, message)
+        except redis.RedisError as e:
+            logger.warning("Couldn't publish on %s: %s", channel, e)
+
+
+class CelerySender:
+    """Send tasks through a Celery application's broker."""
+
+    def __init__(self, app: Celery) -> None:
+        """Wrap a Celery application."""
+        self._app = app
+
+    def send(self, name: str, *args: str) -> None:
+        """Send the task called `name`; Celery routes it to its queue."""
+        self._app.send_task(name, args=list(args))
+
+
+@dataclass(frozen=True)
+class Runtime:
+    """Everything a task needs: settings, database, live-event publisher and task sender."""
+
+    settings: Settings
+    database: Database
+    publisher: Publisher
+    sender: Sender
+
+
+@dataclass
+class Work:
+    """One database transaction, with publishing and sending held back until it commits."""
+
+    connection: Connection
+    tables: ManagementTables
+    _publisher: Publisher
+    _sender: Sender
+    _actions: list[Callable[[], None]] = field(default_factory=list)
+
+    def publish(self, channel: str, message: str) -> None:
+        """Publish `message` on `channel` once the transaction commits."""
+        self._actions.append(lambda: self._publisher.publish(channel, message))
+
+    def send(self, name: str, *args: str) -> None:
+        """Send the task called `name` once the transaction commits."""
+        self._actions.append(lambda: self._sender.send(name, *args))
+
+
+@contextmanager
+def unit_of_work(runtime: Runtime) -> Iterator[Work]:
+    """Open a transaction as `fumbo_agent`; after it commits, publish and send what it queued.
+
+    If the block raises, the transaction rolls back and nothing is published or sent.
+
+    Args:
+        runtime: The runtime whose database, publisher and sender to use.
+
+    Yields:
+        The unit of work, holding the connection and the management tables.
+    """
+    database = runtime.database
+    with database.engine.begin() as connection:
+        work = Work(connection, database.tables, runtime.publisher, runtime.sender)
+        yield work
+    for action in work._actions:
+        action()
+
+
+# --- The worker's runtime ------------------------------------------------------------------
+
+_installed: Runtime | None = None
+
+
+def install_runtime(runtime: Runtime | None) -> None:
+    """Use `runtime` for every task in this process, or `None` to build it again on next use."""
+    global _installed
+    _installed = runtime
+
+
+def worker_runtime() -> Runtime:
+    """Return this process's runtime, building it from the environment on first use.
+
+    It's built lazily so each forked worker process opens its own connections.
+    """
+    runtime = _installed
+    if runtime is None:
+        settings = load_settings()
+        runtime = Runtime(
+            settings=settings,
+            database=open_database(settings),
+            publisher=RedisPublisher(redis.Redis.from_url(str(settings.redis_url))),
+            sender=CelerySender(current_app),
+        )
+        install_runtime(runtime)
+    return runtime
