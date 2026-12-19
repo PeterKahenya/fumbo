@@ -98,7 +98,7 @@ The tools behind each component in §1. Development runs on Docker Compose (§8)
 
 - **Python 3.13** with **uv**
 - **Celery 5** worker
-- **LangChain 1.x** `create_agent` on **LangGraph**, with human-in-the-loop middleware and the PostgreSQL checkpointer
+- **LangChain 1.x** `create_agent` on **LangGraph**, with human-in-the-loop middleware and the PostgreSQL checkpointer; **langchain-openai** for the default provider
 - **SQLAlchemy 2** Core on psycopg 3, **jsonpatch** and **sqlglot** for schema changes and data access
 - **docling** to convert documents, **httpx** to fetch web pages
 - **pytest** with LangChain fake chat models, **ruff**, **mypy**
@@ -249,9 +249,10 @@ The same conventions as the service, adapted to a Celery application. One codeba
 
 ```text
 agent/
-├── main.py              # Celery app: broker and backend, queues, beat schedule, task modules
+├── main.py              # Celery app: broker, queues and routing, beat schedule, task modules (results aren't kept)
 ├── config.py            # pydantic-settings Settings
-├── database.py          # agent and reader engines; reflects the management tables (SQLAlchemy automap) after migrations have run
+├── database.py          # agent and reader engines; reflects the management tables (SQLAlchemy Core) after migrations have run
+├── logs.py              # JSON logs on stdout, with run_id and task_id bound
 ├── schema/              # Pydantic: tool arguments, JSON Patch operations, schema description entries, run summary
 ├── tasks/               # Celery tasks (§5.3)
 │   ├── runs.py          # dispatch, execute, resume, sweep
@@ -262,6 +263,7 @@ agent/
 │   └── notify.py        # email
 ├── graph/               # the extraction agent itself
 │   ├── agent.py         # create_agent(...) with model, tools, middleware, checkpointer
+│   ├── model.py         # provider:model string → chat model; fake:<path> plays a scripted model
 │   ├── middleware.py    # cancel check, approval guard, operation journaling, plan events, tool errors → messages
 │   ├── streaming.py     # agent stream → run_events + Redis pub/sub
 │   └── prompts/extraction.md
@@ -1330,7 +1332,7 @@ The agent creates notifications for each active admin, including the superuser, 
 | Service | Image or build | Port | Purpose |
 |---|---|---|---|
 | `db` | `postgres:18` | 5432 | Database; `deploy/postgres/init.sql` creates the roles and schemas |
-| `redis` | `redis:7-alpine` | 6379 | Broker, results, pub/sub |
+| `redis` | `redis:7-alpine` | 6379 | Broker, pub/sub |
 | `mailpit` | `axllent/mailpit` | 8025 (UI), 1025 (SMTP) | Catches notification email (SMTP on `mailpit:1025`, or `localhost:1025` from the host) |
 | `migrate` | `service` (dev target) | — | `alembic upgrade head` + `cli.py bootstrap`, then exits |
 | `service` | `service` (dev target) | 8000 | `uvicorn --reload` |

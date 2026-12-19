@@ -10,6 +10,7 @@ dependencies = [
     "httpx>=0.29.0",
     "jsonpatch>=1.49",
     "langchain>=1.0,<2",
+    "langchain-openai>=1.8.11",
     "langgraph>=1.0,<2",
     "langgraph-checkpoint-postgres>=3.3.0",
     "psycopg[binary,pool]>=3.2,<4",
@@ -17,6 +18,8 @@ dependencies = [
     "pydantic-settings>=2.6,<3",
     "sqlalchemy>=2.0,<3",
     "sqlglot>=30.41.0",
+    "torch>=2.16,<3",
+    "torchvision>=0.29,<1",
 ]
 
 [tool.uv]
@@ -90,3 +93,25 @@ markers = [
     "slow: converts real documents with docling; run in its own CI step",
     "committing: needs its own database clone because the code under test commits",
 ]
+
+# docling needs PyTorch. On Linux (the Docker images) the default wheels bundle CUDA,
+# several gigabytes the worker never uses, so they come from PyTorch's CPU-only index.
+# uv applies sources only to direct dependencies, hence torch and torchvision are listed.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.coverage.run]
+branch = true
+source = ["."]
+omit = ["tests/*", ".venv/*"]
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = true
+skip_covered = true

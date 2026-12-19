@@ -29,7 +29,7 @@ lint: ## Lint with ruff
 typecheck: ## Type-check with mypy (strict)
 	$(UV) mypy .
 
-test: ## Run the tests
-	$(UV) pytest
+test: ## Run the tests, failing below 85% coverage
+	$(UV) pytest --cov
 
 check: lock-check format-check lint typecheck test ## Run every check, as CI does
