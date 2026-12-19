@@ -1,8 +1,7 @@
 """Rows the service would normally write, inserted as the database superuser for tests."""
 
-from datetime import datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from psycopg import sql
 
@@ -25,7 +24,7 @@ def insert_row(postgresql: Connection, table: str, values: dict[str, Any]) -> UU
 def insert_task(postgresql: Connection, **overrides: Any) -> UUID:
     """Insert an enabled one-off web page task; `overrides` replace any column."""
     values: dict[str, Any] = {
-        "name": f"Task {datetime.now().timestamp()}",  # noqa: DTZ005 - only needs to be unique
+        "name": f"Task {uuid4().hex[:8]}",
         "source": "web_page",
         "source_url": "https://example.com/rates",
         "trigger": "one_off",
@@ -43,3 +42,36 @@ def insert_run(postgresql: Connection, task_id: UUID, **overrides: Any) -> UUID:
     assert row is not None
     values: dict[str, Any] = {"task_id": task_id, "number": row[0], "trigger": "one_off"}
     return insert_row(postgresql, "runs", values | overrides)
+
+
+def insert_user(postgresql: Connection, email: str, role: str, *, is_active: bool = True) -> UUID:
+    """Insert a user with an unusable password hash."""
+    return insert_row(
+        postgresql,
+        "users",
+        {"email": email, "password_hash": "x", "role": role, "is_active": is_active},
+    )
+
+
+def insert_file(postgresql: Connection, path: str, **overrides: Any) -> UUID:
+    """Insert a watched file record at `path`, relative to the files root."""
+    values: dict[str, Any] = {
+        "origin": "watched",
+        "path": path,
+        "original_name": path.rsplit("/", 1)[-1],
+        "sha256": "0" * 64,
+        "size_bytes": 1,
+    }
+    return insert_row(postgresql, "files", values | overrides)
+
+
+def update_settings(postgresql: Connection, **values: Any) -> None:
+    """Change columns of the single system settings row."""
+    assignments = sql.SQL(", ").join(
+        sql.SQL("{} = {}").format(sql.Identifier(name), sql.Placeholder()) for name in values
+    )
+    postgresql.execute(
+        sql.SQL("UPDATE management.system_settings SET {}").format(assignments),
+        list(values.values()),
+    )
+    postgresql.commit()

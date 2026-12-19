@@ -3,6 +3,7 @@
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 import pytest
 import redis
@@ -92,12 +93,7 @@ def test_events_reach_redis_subscribers(postgresql: Connection, runtime: Runtime
     client = redis.Redis.from_url(TEST_ENVIRONMENT["REDIS_URL"])
     subscription = client.pubsub(ignore_subscribe_messages=True)
     subscription.subscribe(run_channel(run_id))
-    live = runtime.__class__(
-        settings=runtime.settings,
-        database=runtime.database,
-        publisher=RedisPublisher(client),
-        sender=runtime.sender,
-    )
+    live = replace(runtime, publisher=RedisPublisher(client))
 
     try:
         with unit_of_work(live) as work:
@@ -119,12 +115,7 @@ def test_a_publish_that_fails_does_not_lose_the_stored_event(
 ) -> None:
     run_id = insert_run(postgresql, insert_task(postgresql))
     unreachable = redis.Redis(host="127.0.0.1", port=1, socket_connect_timeout=0.2)
-    live = runtime.__class__(
-        settings=runtime.settings,
-        database=runtime.database,
-        publisher=RedisPublisher(unreachable),
-        sender=runtime.sender,
-    )
+    live = replace(runtime, publisher=RedisPublisher(unreachable))
 
     with unit_of_work(live) as work:
         append_event(work, run_id, "status", {"status": "running"})

@@ -1,6 +1,9 @@
-"""Test doubles for what the agent doesn't own: the Redis channel and the Celery broker."""
+"""Test doubles for what the agent doesn't own: the Redis channel, the broker and email."""
 
+import smtplib
 from dataclasses import dataclass, field
+
+from mail import Email
 
 
 @dataclass
@@ -23,3 +26,17 @@ class RecordingSender:
     def send(self, name: str, *args: str) -> None:
         """Record a task named `name` as sent with `args`."""
         self.sent.append((name, args))
+
+
+@dataclass
+class RecordingMailer:
+    """Keep every email instead of sending it; set `fail` to make sending raise."""
+
+    sent: list[Email] = field(default_factory=list)
+    fail: bool = False
+
+    def send(self, email: Email) -> None:
+        """Record `email`, or raise an SMTP error if `fail` is set."""
+        if self.fail:
+            raise smtplib.SMTPServerDisconnected("The test mail server hung up.")
+        self.sent.append(email)

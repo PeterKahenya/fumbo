@@ -254,6 +254,7 @@ agent/
 ├── database.py          # agent and reader engines; reflects the management tables (SQLAlchemy Core) after migrations have run
 ├── logs.py              # JSON logs on stdout, with run_id and task_id bound
 ├── runtime.py           # what tasks work with; units of work that publish and send only after commit
+├── mail.py              # SMTP email (STARTTLS when offered)
 ├── schema/              # Pydantic: tool arguments, JSON Patch operations, schema description entries, run summary
 ├── tasks/               # Celery tasks (§5.3)
 │   ├── runs.py          # dispatch, execute, resume, sweep
@@ -278,6 +279,7 @@ agent/
 │   ├── runs.py          # creating and numbering runs
 │   ├── events.py        # run_events with gap-free seq, published after commit
 │   ├── locks.py         # advisory locks, one namespace each
+│   ├── notifications.py # one per active admin; email_wanted copied from the setting
 │   └── rollback.py      # rollback planning and execution
 ├── sources/
 │   ├── fetch.py         # web page fetching with SSRF protection

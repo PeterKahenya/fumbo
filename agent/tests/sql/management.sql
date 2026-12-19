@@ -23,6 +23,8 @@ CREATE TYPE run_status       AS ENUM ('queued', 'running', 'awaiting_approval', 
                                       'failed', 'rolled_back', 'cancelled');
 CREATE TYPE run_event_type   AS ENUM ('status', 'message', 'tool_call', 'tool_result', 'plan',
                                       'values', 'approval', 'error', 'summary', 'rollback');
+CREATE TYPE notification_kind AS ENUM ('approval_needed', 'run_failed', 'approval_timed_out',
+                                       'unhandled_file');
 
 -- Users and settings ------------------------------------------------------------------------
 
@@ -154,12 +156,30 @@ CREATE TABLE run_events (
     UNIQUE (run_id, seq)
 );
 
+-- Notifications -----------------------------------------------------------------------------
+
+CREATE TABLE notifications (
+    id           uuid PRIMARY KEY DEFAULT uuidv7(),
+    user_id      uuid NOT NULL REFERENCES users (id),
+    kind         notification_kind NOT NULL,
+    title        text NOT NULL,
+    body         text NOT NULL DEFAULT '',
+    run_id       uuid REFERENCES runs (id),
+    approval_id  uuid,  -- references approvals once the agent's approvals arrive (F12)
+    file_id      uuid REFERENCES files (id),
+    email_wanted boolean NOT NULL,
+    emailed_at   timestamptz,
+    read_at      timestamptz,
+    created_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX notifications_user_created_at ON notifications (user_id, created_at DESC);
+
 -- The agent's grants (architecture §4.1) ----------------------------------------------------
 
 GRANT SELECT (id, email, role, is_active) ON users TO fumbo_agent;
 GRANT SELECT ON system_settings TO fumbo_agent;
 GRANT SELECT, UPDATE (next_run_at, last_run_number) ON tasks TO fumbo_agent;
-GRANT SELECT, INSERT, UPDATE ON files, sources, runs, run_events TO fumbo_agent;
+GRANT SELECT, INSERT, UPDATE ON files, sources, runs, run_events, notifications TO fumbo_agent;
 GRANT REFERENCES ON runs TO fumbo_agent;
 
 RESET search_path;

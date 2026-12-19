@@ -8,18 +8,20 @@ for ``postgresql`` gets a fresh copy of it.
 
 import logging
 import os
+import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import psycopg
 import pytest
+import redis
 from psycopg.rows import TupleRow
 from pytest_postgresql import factories
 
 from config import Settings
 from database import Database, open_database
 from runtime import Runtime
-from tests.doubles import RecordingPublisher, RecordingSender
+from tests.doubles import RecordingMailer, RecordingPublisher, RecordingSender
 
 TESTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TESTS_DIR.parents[1]
@@ -37,6 +39,10 @@ TEST_ENVIRONMENT = {
     "REDIS_URL": "redis://localhost:6379/15",
     "EXTRACTION_MODEL": TWO_TURNS_MODEL,
     "FILES_ROOT": "/srv/fumbo/files",
+    "SMTP_HOST": "localhost",
+    "SMTP_PORT": "1025",
+    "EMAIL_FROM": "fumbo@localhost",
+    "PUBLIC_BASE_URL": "http://localhost:3000",
 }
 os.environ.update(TEST_ENVIRONMENT)
 
@@ -82,6 +88,10 @@ def settings(postgresql: Connection) -> Settings:
             "redis_url": TEST_ENVIRONMENT["REDIS_URL"],
             "extraction_model": TWO_TURNS_MODEL,
             "files_root": TEST_ENVIRONMENT["FILES_ROOT"],
+            "smtp_host": TEST_ENVIRONMENT["SMTP_HOST"],
+            "smtp_port": TEST_ENVIRONMENT["SMTP_PORT"],
+            "email_from": TEST_ENVIRONMENT["EMAIL_FROM"],
+            "public_base_url": TEST_ENVIRONMENT["PUBLIC_BASE_URL"],
         }
     )
 
@@ -116,11 +126,45 @@ def sender() -> RecordingSender:
 
 
 @pytest.fixture
+def mailer() -> RecordingMailer:
+    """Records the emails that would be sent."""
+    return RecordingMailer()
+
+
+@pytest.fixture
+def redis_client() -> Iterator[redis.Redis]:
+    """A client for the test Redis database."""
+    client = redis.Redis.from_url(TEST_ENVIRONMENT["REDIS_URL"])
+    yield client
+    client.close()
+
+
+@pytest.fixture
+def redis_prefix(redis_client: redis.Redis) -> Iterator[str]:
+    """A key prefix of this test's own, whose keys are deleted afterwards."""
+    prefix = f"fumbo-test-{uuid.uuid4().hex}"
+    yield prefix
+    for key in redis_client.scan_iter(f"{prefix}:*"):
+        redis_client.delete(key)
+
+
+@pytest.fixture
 def runtime(
     settings: Settings,
     database: Database,
     publisher: RecordingPublisher,
     sender: RecordingSender,
+    mailer: RecordingMailer,
+    redis_client: redis.Redis,
+    redis_prefix: str,
 ) -> Runtime:
-    """Everything a task needs, with Redis and the broker replaced by recorders."""
-    return Runtime(settings=settings, database=database, publisher=publisher, sender=sender)
+    """Everything a task needs: the broker, live events and email are recorders."""
+    return Runtime(
+        settings=settings,
+        database=database,
+        publisher=publisher,
+        sender=sender,
+        mailer=mailer,
+        redis=redis_client,
+        redis_prefix=redis_prefix,
+    )

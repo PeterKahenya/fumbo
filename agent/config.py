@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import PostgresDsn, RedisDsn, ValidationError
+from pydantic import AnyHttpUrl, PostgresDsn, RedisDsn, SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 type Environment = Literal["development", "test", "production"]
@@ -40,6 +40,30 @@ class Settings(BaseSettings):
 
     files_root: Path
     """The shared file storage: `watched/`, `uploads/` and `snapshots/` live under it."""
+
+    smtp_host: str
+    """The mail server notifications are sent through."""
+
+    smtp_port: int
+    """The mail server's port, for example 587, or 1025 for Mailpit in development."""
+
+    smtp_username: str | None = None
+    """The mail server's user name. Leave empty for a server that needs no login."""
+
+    smtp_password: SecretStr | None = None
+    """The mail server's password."""
+
+    email_from: str
+    """The sender address of notification emails."""
+
+    public_base_url: AnyHttpUrl
+    """Where people open Fumbo, for links in emails, for example `https://fumbo.example.com`."""
+
+    @field_validator("smtp_username", "smtp_password", mode="before")
+    @classmethod
+    def _empty_is_unset(cls, value: object) -> object:
+        """Treat an empty variable, as `.env.example` leaves it, as not set."""
+        return None if value == "" else value
 
 
 def load_settings() -> Settings:

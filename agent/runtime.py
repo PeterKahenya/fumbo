@@ -18,6 +18,7 @@ from sqlalchemy import Connection
 
 from config import Settings, load_settings
 from database import Database, ManagementTables, open_database
+from mail import Mailer, SmtpMailer
 
 logger = logging.getLogger(__name__)
 
@@ -69,12 +70,17 @@ class CelerySender:
 
 @dataclass(frozen=True)
 class Runtime:
-    """Everything a task needs: settings, database, live-event publisher and task sender."""
+    """Everything a task needs: settings, database, Redis, and senders for events, tasks, email."""
 
     settings: Settings
     database: Database
     publisher: Publisher
     sender: Sender
+    mailer: Mailer
+    redis: redis.Redis
+    """For small pieces of shared state, such as when the watched folder was last scanned."""
+    redis_prefix: str = "fumbo"
+    """Prefixes every Redis key the agent keeps, so tests can each use their own."""
 
 
 @dataclass
@@ -135,11 +141,14 @@ def worker_runtime() -> Runtime:
     runtime = _installed
     if runtime is None:
         settings = load_settings()
+        client = redis.Redis.from_url(str(settings.redis_url))
         runtime = Runtime(
             settings=settings,
             database=open_database(settings),
-            publisher=RedisPublisher(redis.Redis.from_url(str(settings.redis_url))),
+            publisher=RedisPublisher(client),
             sender=CelerySender(current_app),
+            mailer=SmtpMailer(settings),
+            redis=client,
         )
         install_runtime(runtime)
     return runtime

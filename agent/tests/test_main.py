@@ -112,3 +112,18 @@ def test_the_worker_registers_the_task_names_the_service_sends() -> None:
     app.loader.import_default_modules()
 
     assert {"runs.dispatch", "runs.execute"} <= set(app.tasks)
+
+
+def test_beat_starts_the_schedule_every_minute_and_the_watch_every_15_seconds() -> None:
+    schedule = create_app(load_settings()).conf.beat_schedule
+
+    assert schedule["schedule.tick"] == {"task": "schedule.tick", "schedule": 60}
+    assert schedule["watch.scan"] == {"task": "watch.scan", "schedule": 15}
+
+
+def test_the_worker_registers_the_trigger_and_email_tasks() -> None:
+    app = create_app(load_settings())
+
+    app.loader.import_default_modules()
+
+    assert {"schedule.tick", "watch.scan", "notify.email"} <= set(app.tasks)

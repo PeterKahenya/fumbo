@@ -25,7 +25,14 @@ RUNS_QUEUE_TASKS = ("runs.execute", "runs.resume", "runs.rollback")  # the long-
 # redelivered to a second worker.
 VISIBILITY_TIMEOUT_SECONDS = 3 * 60 * 60
 
-TASK_MODULES = ("tasks.runs",)
+TASK_MODULES = ("tasks.runs", "tasks.schedule", "tasks.watch", "tasks.notify")
+
+SCHEDULE_TICK_SECONDS = 60  # cron schedules have one-minute resolution
+WATCH_TICK_SECONDS = 15  # the scan itself is throttled to `watch_interval_seconds`
+BEAT_SCHEDULE = {
+    "schedule.tick": {"task": "schedule.tick", "schedule": SCHEDULE_TICK_SECONDS},
+    "watch.scan": {"task": "watch.scan", "schedule": WATCH_TICK_SECONDS},
+}
 
 
 def create_app(settings: Settings) -> Celery:
@@ -59,6 +66,7 @@ def create_app(settings: Settings) -> Celery:
         task_default_queue=DEFAULT_QUEUE,
         task_routes={name: {"queue": RUNS_QUEUE} for name in RUNS_QUEUE_TASKS},
         worker_hijack_root_logger=False,
+        beat_schedule=BEAT_SCHEDULE,
     )
     return app
 

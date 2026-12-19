@@ -26,6 +26,7 @@ class ManagementTables:
     sources: Table
     runs: Table
     run_events: Table
+    notifications: Table
 
 
 @dataclass(frozen=True)

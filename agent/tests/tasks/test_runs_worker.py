@@ -2,6 +2,7 @@
 
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 
 import pytest
 from celery import Celery
@@ -24,14 +25,7 @@ def worker_app(runtime: Runtime, monkeypatch: pytest.MonkeyPatch) -> Iterator[Ce
     app = create_app(runtime.settings)
     app.conf.update(task_always_eager=False)
     app.control.purge()
-    install_runtime(
-        Runtime(
-            settings=runtime.settings,
-            database=runtime.database,
-            publisher=runtime.publisher,
-            sender=CelerySender(app),
-        )
-    )
+    install_runtime(replace(runtime, sender=CelerySender(app)))
     with start_worker(
         app, queues=["runs", "default"], perform_ping_check=False, shutdown_timeout=10
     ):

@@ -58,3 +58,13 @@ def test_an_invalid_setting_never_shows_its_value(environment: pytest.MonkeyPatc
 
     assert "S3cretPassw0rd" not in str(caught.value)
     assert "S3cretPassw0rd" not in str(caught.value.__cause__)
+
+
+def test_empty_smtp_login_settings_mean_no_login(environment: pytest.MonkeyPatch) -> None:
+    environment.setenv("SMTP_USERNAME", "")
+    environment.setenv("SMTP_PASSWORD", "")
+
+    settings = load_settings()
+
+    assert settings.smtp_username is None
+    assert settings.smtp_password is None
