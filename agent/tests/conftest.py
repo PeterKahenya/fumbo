@@ -6,6 +6,8 @@ and the management tables (tests/sql/management.sql), and every test that asks
 for ``postgresql`` gets a fresh copy of it.
 """
 
+import logging
+import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -14,10 +16,26 @@ import pytest
 from psycopg.rows import TupleRow
 from pytest_postgresql import factories
 
+from config import Settings
+
 TESTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TESTS_DIR.parents[1]
 INIT_SQL = REPO_ROOT / "deploy" / "postgres" / "init.sql"
 MANAGEMENT_SQL = TESTS_DIR / "sql" / "management.sql"
+TWO_TURNS_MODEL = f"fake:{TESTS_DIR / 'fixtures' / 'models' / 'two-turns.json'}"
+
+# `main` builds the Celery app from the environment when it is imported. These stand-ins
+# let tests import it, and replace anything exported in the developer's shell so the
+# tests see the same values everywhere. Tests that need a database use `settings`.
+TEST_ENVIRONMENT = {
+    "ENVIRONMENT": "test",
+    "AGENT_DATABASE_URL": "postgresql+psycopg://fumbo_agent@localhost:5432/fumbo",
+    "READER_DATABASE_URL": "postgresql+psycopg://fumbo_reader@localhost:5432/fumbo",
+    "REDIS_URL": "redis://localhost:6379/15",
+    "EXTRACTION_MODEL": TWO_TURNS_MODEL,
+    "FILES_ROOT": "/srv/fumbo/files",
+}
+os.environ.update(TEST_ENVIRONMENT)
 
 postgresql_proc = factories.postgresql_proc(load=[INIT_SQL, MANAGEMENT_SQL])
 postgresql = factories.postgresql("postgresql_proc")
@@ -42,3 +60,33 @@ def connect_as(postgresql: Connection) -> Iterator[ConnectAs]:
     yield _connect
     for conn in opened:
         conn.close()
+
+
+def database_url(postgresql: Connection, role: str) -> str:
+    """Return a SQLAlchemy URL for the test database, connecting as `role`."""
+    info = postgresql.info
+    return f"postgresql+psycopg://{role}@{info.host}:{info.port}/{info.dbname}"
+
+
+@pytest.fixture
+def settings(postgresql: Connection) -> Settings:
+    """Settings that point at this test's database, with the two-turn scripted model."""
+    return Settings.model_validate(
+        {
+            "environment": "test",
+            "agent_database_url": database_url(postgresql, "fumbo_agent"),
+            "reader_database_url": database_url(postgresql, "fumbo_reader"),
+            "redis_url": TEST_ENVIRONMENT["REDIS_URL"],
+            "extraction_model": TWO_TURNS_MODEL,
+            "files_root": TEST_ENVIRONMENT["FILES_ROOT"],
+        }
+    )
+
+
+@pytest.fixture
+def restore_root_logging() -> Iterator[None]:
+    """Put the root logger's handlers and level back after a test that reconfigures logging."""
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    yield
+    root.handlers, root.level = handlers, level

@@ -260,7 +260,7 @@ Tests first:
 - Reflection finds the management tables after migrations, and start-up stops with a plain message when they are missing.
 - Log lines are JSON and carry `run_id` and `task_id` when they are bound.
 
-Then build: the uv project; `main.py`, `config.py`, `database.py` (agent and reader engines, automap); the `Dockerfile`. Beat's schedule gains its entries as the tasks they start land (F6, F12 and F14).
+Then build: the uv project; `main.py`, `config.py`, `database.py` (agent and reader engines, reflection of the management tables); the `Dockerfile`. Beat's schedule gains its entries as the tasks they start land (F6, F12 and F14).
 
 **F0.4 Web skeleton and design foundations**
 
