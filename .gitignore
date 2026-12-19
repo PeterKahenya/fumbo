@@ -1,0 +1,30 @@
+# Local configuration and data
+.env
+.data/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node / Next.js
+node_modules/
+.next/
+next-env.d.ts
+
+# Coverage and test output
+.coverage
+.coverage.*
+coverage/
+htmlcov/
+playwright-report/
+test-results/
+
+# OS and editors
+.DS_Store
+
+# Personal Claude Code settings
+.claude/settings.local.json
