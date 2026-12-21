@@ -174,12 +174,68 @@ CREATE TABLE notifications (
 );
 CREATE INDEX notifications_user_created_at ON notifications (user_id, created_at DESC);
 
+-- Schema description and change journal -----------------------------------------------------
+
+CREATE TABLE data_tables (
+    id                  uuid PRIMARY KEY DEFAULT uuidv7(),
+    name                text NOT NULL,
+    title               text NOT NULL,
+    description         text NOT NULL,
+    visibility          table_visibility NOT NULL,
+    search_vector       tsvector,
+    suggested_layout    jsonb,
+    suggested_layout_at timestamptz,
+    created_by_run_id   uuid REFERENCES runs (id),
+    created_at          timestamptz NOT NULL DEFAULT now(),
+    updated_at          timestamptz NOT NULL DEFAULT now(),
+    removed_at          timestamptz
+);
+CREATE UNIQUE INDEX data_tables_name_unique ON data_tables (name) WHERE removed_at IS NULL;
+CREATE INDEX data_tables_search ON data_tables USING gin (search_vector);
+
+CREATE TABLE data_columns (
+    id                   uuid PRIMARY KEY DEFAULT uuidv7(),
+    table_id             uuid NOT NULL REFERENCES data_tables (id),
+    name                 text NOT NULL,
+    title                text NOT NULL,
+    description          text NOT NULL,
+    json_type            text NOT NULL,
+    format               text,
+    sql_type             text NOT NULL,
+    nullable             boolean NOT NULL,
+    is_primary_key       boolean NOT NULL,
+    references_column_id uuid REFERENCES data_columns (id),
+    ordinal              integer NOT NULL,
+    created_by_run_id    uuid REFERENCES runs (id),
+    removed_at           timestamptz
+);
+CREATE UNIQUE INDEX data_columns_name_unique ON data_columns (table_id, name) WHERE removed_at IS NULL;
+
+CREATE TABLE schema_changes (
+    id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    run_id        uuid NOT NULL REFERENCES runs (id),
+    operation_id  uuid,  -- references operations once the agent's approvals arrive (F12)
+    table_id      uuid NOT NULL REFERENCES data_tables (id),
+    column_id     uuid REFERENCES data_columns (id),
+    change        text NOT NULL,
+    patch         jsonb NOT NULL,
+    inverse_patch jsonb NOT NULL,
+    ddl           text NOT NULL,
+    inverse_ddl   text NOT NULL,
+    archive_ref   text,
+    applied_at    timestamptz NOT NULL DEFAULT now(),
+    reverted_by   uuid  -- references rollbacks once rollback arrives (F15)
+);
+CREATE INDEX schema_changes_run ON schema_changes (run_id);
+CREATE INDEX schema_changes_table ON schema_changes (table_id);
+
 -- The agent's grants (architecture §4.1) ----------------------------------------------------
 
 GRANT SELECT (id, email, role, is_active) ON users TO fumbo_agent;
 GRANT SELECT ON system_settings TO fumbo_agent;
 GRANT SELECT, UPDATE (next_run_at, last_run_number) ON tasks TO fumbo_agent;
-GRANT SELECT, INSERT, UPDATE ON files, sources, runs, run_events, notifications TO fumbo_agent;
+GRANT SELECT, INSERT, UPDATE ON files, sources, runs, run_events, notifications,
+    data_tables, data_columns, schema_changes TO fumbo_agent;
 GRANT REFERENCES ON runs TO fumbo_agent;
 
 RESET search_path;

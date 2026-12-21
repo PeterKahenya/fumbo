@@ -29,7 +29,11 @@ lint: ## Lint with ruff
 typecheck: ## Type-check with mypy (strict)
 	$(UV) mypy .
 
-test: ## Run the tests, failing below 85% coverage
+# The modules that keep the data store and the network safe need a higher floor.
+SAFETY_MODULES := crud/ddl.py,crud/structure.py,schema/operations.py
+
+test: ## Run the tests, failing below 85% coverage overall or 95% on the safety modules
 	$(UV) pytest --cov
+	$(UV) coverage report --include=$(SAFETY_MODULES) --fail-under=95
 
 check: lock-check format-check lint typecheck test ## Run every check, as CI does

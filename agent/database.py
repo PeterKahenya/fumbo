@@ -27,6 +27,9 @@ class ManagementTables:
     runs: Table
     run_events: Table
     notifications: Table
+    data_tables: Table
+    data_columns: Table
+    schema_changes: Table
 
 
 @dataclass(frozen=True)
