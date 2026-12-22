@@ -1,4 +1,6 @@
-"""The SQL check every SQL statement written by a model passes before it runs (§6.3).
+"""Checks on what comes from a model or a document before it is run or stored.
+
+The SQL check is what every SQL statement written by a model passes first (§6.3).
 
 sqlglot parses the statement as PostgreSQL. It must be one read-only query over
 live tables in the `data` schema, calling only functions on the allow-list. What
@@ -6,11 +8,15 @@ runs is the SQL regenerated from the parsed tree, with every table written as
 `data.<table>`, so comments, case and quoting can't hide anything from the check.
 """
 
+import re
 from dataclasses import dataclass
+from typing import Any, cast
 
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
+
+_UNSTORABLE_RE = re.compile("[\0\ud800-\udfff]")
 
 DATA_SCHEMA = "data"
 
@@ -67,6 +73,22 @@ class CheckedSql:
     """The SQL to run, regenerated from the parsed tree."""
     tables: list[str]
     """The data tables it reads, sorted."""
+
+
+def storable[T](value: T) -> T:
+    """Return JSON-like data without the characters that PostgreSQL can't store in text.
+
+    Those are NUL and halves of surrogate pairs. Neither means anything, but text taken
+    from a damaged document can hold them, also in what a language model copies from it.
+    """
+    cleaned: Any = value
+    if isinstance(value, str):
+        cleaned = _UNSTORABLE_RE.sub("", value)
+    elif isinstance(value, list):
+        cleaned = [storable(item) for item in value]
+    elif isinstance(value, dict):
+        cleaned = {storable(key): storable(item) for key, item in value.items()}
+    return cast("T", cleaned)
 
 
 def check_sql(query: str, allowed_tables: set[str]) -> CheckedSql:

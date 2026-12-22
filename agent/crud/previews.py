@@ -20,6 +20,7 @@ from schema.description import ColumnSchema, TableSchema
 from schema.operations import Operation, sql_type_family
 
 _TEXT_FAMILIES = {"TEXT", "VARCHAR"}
+_NUMBER_FAMILIES = {"NUMERIC", "REAL", "DOUBLE PRECISION", "SMALLINT", "INTEGER", "BIGINT"}
 
 
 def preview_structure(work: Work, operation: Operation) -> dict[str, Any]:
@@ -33,7 +34,8 @@ def preview_structure(work: Work, operation: Operation) -> dict[str, Any]:
         `table`, `table_title`, `change` and the `ddl`, with what matters for the
         change: the whole table `after` a creation; a removed table's `row_count`; a
         column's `before` and `after`, with the table's `row_count`, whether it
-        `rewrites_table` and how many values are `unconvertible`; or how many
+        `rewrites_table`, how many values are `unconvertible` and how many would be
+        `altered`, such as rounded; or how many
         `archived_values` a removed column holds.
 
     Raises:
@@ -48,6 +50,7 @@ def preview_structure(work: Work, operation: Operation) -> dict[str, Any]:
     assert shown is not None  # noqa: S101 - a change always has a side
     preview: dict[str, Any] = {
         "table": operation.table,
+        "table_id": str(old.id) if old is not None else None,
         "table_title": shown.title,
         "change": planned.change,
         "ddl": ";\n".join(s.as_string() for s in planned.statements),
@@ -72,6 +75,33 @@ def preview_structure(work: Work, operation: Operation) -> dict[str, Any]:
     return preview
 
 
+def check_still_as_approved(work: Work, operation_id: UUID, operation: Operation) -> None:
+    """Refuse an approved structure change that would now do something else.
+
+    Args:
+        work: The transaction that is about to make the change, holding the data store.
+        operation_id: The approved operation, whose preview the admin saw.
+        operation: The change.
+
+    Raises:
+        StructureError: If the table was replaced or changed, or there is more to lose
+            than the preview showed.
+    """
+    operations = work.tables.operations
+    seen = work.connection.scalar(
+        select(operations.c.preview).where(operations.c.id == operation_id)
+    )
+    now = preview_structure(work, operation)
+    if now["change"] == "change_column":
+        # More rows alone don't matter: how many would be altered is compared.
+        now.pop("row_count")
+    if any(seen.get(key) != value for key, value in now.items()):
+        raise StructureError(
+            f"The table {operation.table} changed since this was approved, so nothing was "
+            "changed. Look at it again and propose the change again if it's still needed."
+        )
+
+
 def _column_change(
     work: Work, old: TableSchema, new: TableSchema, planned: PlannedChange
 ) -> dict[str, Any]:
@@ -93,6 +123,7 @@ def _column_change(
         "row_count": rows,
         "rewrites_table": retyped,
         "unconvertible": _unconvertible(work, old.name, before, after) if retyped else 0,
+        "altered": _altered(work, old.name, before, after) if retyped else 0,
     }
 
 
@@ -138,6 +169,31 @@ def _unconvertible(work: Work, table: str, before: ColumnSchema, after: ColumnSc
             f"{before.name} can't become {after.sql_type}: {e.diag.message_primary}."
         ) from e
     return 0
+
+
+def _altered(work: Work, table: str, before: ColumnSchema, after: ColumnSchema) -> int:
+    """Count the stored values that would come back different from the column's new type.
+
+    That's a number that gets rounded, or a moment that loses its time of day. Text is
+    compared as the number it says, so `129.40` as 129.4 doesn't count.
+    """
+    column = sql.Identifier(before.name)
+    new_type, old_type = sql.SQL(after.sql_type), sql.SQL(before.sql_type)
+    if sql_type_family(before.sql_type) in _TEXT_FAMILIES:
+        if sql_type_family(after.sql_type) not in _NUMBER_FAMILIES:
+            return 0
+        old_type = sql.SQL("NUMERIC")
+        differs = sql.SQL(
+            "CASE WHEN pg_input_is_valid({0}, {3}) THEN {0}::{2} <> {0}::{1}::{2} END"
+        ).format(column, new_type, old_type, sql.Literal(after.sql_type))
+    else:
+        differs = sql.SQL("{0} <> {0}::{1}::{2}").format(column, new_type, old_type)
+    query = sql.SQL("SELECT count(*) FROM {} WHERE {}").format(sql.Identifier(DATA, table), differs)
+    try:
+        with work.connection.begin_nested():
+            return _scalar(work, query)
+    except psycopg.Error:
+        return _count(work, table, before.name)  # the new type can't be turned back at all
 
 
 def _scalar(work: Work, query: sql.Composed) -> int:

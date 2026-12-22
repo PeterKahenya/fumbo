@@ -142,6 +142,12 @@ class ColumnSpec(BaseModel):
             raise ValueError(f"x-sql-type {self.sql_type} doesn't suit JSON type {self.type}.")
         return self
 
+    @model_validator(mode="after")
+    def _key_is_a_plain_value(self) -> Self:
+        if self.primary_key and self.type in ("object", "array"):
+            raise ValueError(f"A column of type {self.type} can't be part of the primary key.")
+        return self
+
 
 class TableItems(BaseModel):
     """The shape of each row: an object whose properties are the columns."""

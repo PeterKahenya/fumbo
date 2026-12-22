@@ -9,7 +9,12 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from langchain.agents import create_agent
-from langchain.agents.middleware import AgentMiddleware, TodoListMiddleware
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    ClearToolUsesEdit,
+    ContextEditingMiddleware,
+    TodoListMiddleware,
+)
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
@@ -19,6 +24,7 @@ from langgraph.types import Command, StateSnapshot
 from sqlalchemy import select
 
 from crud.approvals import open_approval, read_decisions
+from crud.locks import lock_rows
 from crud.rows import SourceSection
 from crud.schema_description import find_drift, load_schema, schema_view
 from graph.checkpoints import open_checkpointer
@@ -73,6 +79,12 @@ TOOLS = [
 ]
 
 
+LONG_CONVERSATION_TOKENS = 100_000  # each turn sends all of it, so its cost grows
+KEPT_READS = 6  # answers that always stay, as the model may still be working from them
+READING_TOOLS = {"read_source", "search_rows", "query_data"}
+CLEARED = "This was cleared to save space. Call the tool again if you need to read it again."
+
+
 def build_agent(
     model: BaseChatModel, checkpointer: BaseCheckpointSaver[Any]
 ) -> CompiledStateGraph[Any, RunContext, Any, Any]:
@@ -80,6 +92,16 @@ def build_agent(
     middleware: list[AgentMiddleware[Any, RunContext, Any]] = [
         StopCheck(),
         RunLimits(),
+        ContextEditingMiddleware(
+            edits=[
+                ClearToolUsesEdit(
+                    trigger=LONG_CONVERSATION_TOKENS,
+                    keep=KEPT_READS,
+                    exclude_tools=[tool.name for tool in TOOLS if tool.name not in READING_TOOLS],
+                    placeholder=CLEARED,
+                )
+            ]
+        ),
         ModelCalls(),
         ToolErrors(),
         # After the model answers, these run from the last to the first: calls are
@@ -213,6 +235,7 @@ def _first_message(context: RunContext, source: LoadedSource) -> str:
 
 def _check_drift(runtime: Runtime) -> None:
     with unit_of_work(runtime) as work:
+        lock_rows(work)  # else a table changed between the queries would look like drift
         drift = find_drift(work.connection, work.tables)
     if drift:
         raise RunFailedError(

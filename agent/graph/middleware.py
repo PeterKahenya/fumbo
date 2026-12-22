@@ -20,6 +20,7 @@ from langgraph.types import Command
 from openai import OpenAIError
 
 from crud.ddl import StructureError
+from crud.locks import lock_rows
 from crud.operations import (
     APPROVAL_REQUIRED,
     ApprovalError,
@@ -32,6 +33,7 @@ from graph.context import RunContext, RunFailedError, check_may_continue
 from runtime import unit_of_work
 from sources import SourceError
 from tools.proposals import prepare_proposal
+from utils import storable
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +89,11 @@ class RunLimits(AgentMiddleware[AgentState[Any], RunContext]):
 
 
 class ModelCalls(AgentMiddleware[AgentState[Any], RunContext]):
-    """Ask for one tool call at a time, and turn a provider's errors into a plain reason."""
+    """Ask for one tool call at a time, and make the answer or the error fit to use.
+
+    What the model says is cleaned of characters the database can't store, since it goes
+    into the log and the tables. A provider's errors become a plain reason.
+    """
 
     def wrap_model_call(
         self,
@@ -99,12 +105,21 @@ class ModelCalls(AgentMiddleware[AgentState[Any], RunContext]):
             settings = {**request.model_settings, "parallel_tool_calls": False}
             request = request.override(model_settings=settings)
         try:
-            return handler(request)
+            response = handler(request)
         except OpenAIError as e:
             logger.exception("The language model call failed")
             raise RunFailedError(
                 "The language model could not be reached, or refused the request."
             ) from e
+        response.result = [_storable_answer(message) for message in response.result]
+        return response
+
+
+def _storable_answer(message: BaseMessage) -> BaseMessage:
+    if not isinstance(message, AIMessage):
+        return message
+    cleaned = {"content": storable(message.content), "tool_calls": storable(message.tool_calls)}
+    return message.model_copy(update=cleaned)
 
 
 class ToolErrors(AgentMiddleware[AgentState[Any], RunContext]):
@@ -149,6 +164,7 @@ class Proposals(AgentMiddleware[AgentState[Any], RunContext]):
             name, call_id, args = call["name"], str(call["id"]), call["args"]
             try:
                 with unit_of_work(context.runtime) as work:
+                    lock_rows(work)
                     if is_recorded(work, context.run_id, call_id):
                         continue  # recorded by a worker that was lost before saving the step
                     proposal = prepare_proposal(work, context, name, args)

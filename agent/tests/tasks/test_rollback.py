@@ -290,8 +290,8 @@ def test_a_table_that_is_busy_for_a_moment_only_delays_the_rollback(
     run: UUID,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("tasks.rollback.DDL_LOCK_TIMEOUT_MS", 50)
-    monkeypatch.setattr("tasks.rollback.DDL_RETRY_BACKOFF_SECONDS", 0.2)
+    monkeypatch.setattr("crud.locks.LOCK_TIMEOUT_MS", 50)
+    monkeypatch.setattr("crud.locks.LOCK_RETRY_BACKOFF_SECONDS", 0.2)
     rollback = _planned(runtime, postgresql, run)
     postgresql.execute("LOCK TABLE data.currencies IN SHARE MODE")
     timer = threading.Timer(0.3, postgresql.rollback)
@@ -306,8 +306,8 @@ def test_a_table_that_is_busy_for_a_moment_only_delays_the_rollback(
 def test_a_table_that_stays_busy_fails_the_rollback(
     postgresql: Connection, runtime: Runtime, run: UUID, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("tasks.rollback.DDL_LOCK_TIMEOUT_MS", 20)
-    monkeypatch.setattr("tasks.rollback.DDL_RETRY_BACKOFF_SECONDS", 0.01)
+    monkeypatch.setattr("crud.locks.LOCK_TIMEOUT_MS", 20)
+    monkeypatch.setattr("crud.locks.LOCK_RETRY_BACKOFF_SECONDS", 0.01)
     rollback = _planned(runtime, postgresql, run)
     postgresql.execute("LOCK TABLE data.currencies IN SHARE MODE")
 
@@ -496,7 +496,7 @@ def test_planning_waits_for_changes_in_progress(
     """A plan made while another run writes would describe a state that never was."""
     rollback = _request(postgresql, run)
     with unit_of_work(runtime) as work:
-        lock_rows(work.connection)
+        lock_rows(work)
         thread = threading.Thread(target=plan_run_rollback, args=(runtime, rollback))
         thread.start()
         thread.join(0.3)

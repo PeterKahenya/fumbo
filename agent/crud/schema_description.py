@@ -219,12 +219,14 @@ def save_table(
         table_id = before.id
     if after is None:
         connection.execute(
-            update(data_tables).where(data_tables.c.id == table_id).values(removed_at=func.now())
+            update(data_tables)
+            .where(data_tables.c.id == table_id)
+            .values(removed_at=work.changed_at)
         )
         connection.execute(
             update(data_columns)
             .where(data_columns.c.table_id == table_id, data_columns.c.removed_at.is_(None))
-            .values(removed_at=func.now())
+            .values(removed_at=work.changed_at)
         )
         return table_id, {}
     if before is not None:
@@ -244,7 +246,7 @@ def save_table(
             connection.execute(
                 update(data_columns)
                 .where(data_columns.c.id == column.id)
-                .values(removed_at=func.now())
+                .values(removed_at=work.changed_at)
             )
     next_ordinal = (
         connection.scalar(
@@ -313,11 +315,13 @@ def restore_description(
     the_table, the_column = data_tables.c.id == table_id, data_columns.c.id == column_id
     match change:
         case "create_table":
-            connection.execute(update(data_tables).where(the_table).values(removed_at=func.now()))
+            connection.execute(
+                update(data_tables).where(the_table).values(removed_at=work.changed_at)
+            )
             connection.execute(
                 update(data_columns)
                 .where(data_columns.c.table_id == table_id, data_columns.c.removed_at.is_(None))
-                .values(removed_at=func.now())
+                .values(removed_at=work.changed_at)
             )
         case "remove_table":
             # Its last columns were removed at the same moment as the table itself.
@@ -329,7 +333,9 @@ def restore_description(
             )
             connection.execute(update(data_tables).where(the_table).values(removed_at=None))
         case "add_column":
-            connection.execute(update(data_columns).where(the_column).values(removed_at=func.now()))
+            connection.execute(
+                update(data_columns).where(the_column).values(removed_at=work.changed_at)
+            )
         case "remove_column":
             connection.execute(update(data_columns).where(the_column).values(removed_at=None))
         case "change_table" | "change_column":

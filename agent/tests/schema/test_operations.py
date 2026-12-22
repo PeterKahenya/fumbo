@@ -106,6 +106,17 @@ def test_a_new_table_needs_a_primary_key() -> None:
         )
 
 
+@pytest.mark.parametrize("type", ["object", "array"])
+def test_a_key_column_holds_a_plain_value(type: str) -> None:
+    key = column(type=type) | {"x-primary-key": True}
+
+    with pytest.raises(ValidationError, match="can't be part of the primary key"):
+        parse_operation(
+            "create_table",
+            {"op": "add", "path": "/properties/rates", "value": table(tags=key)},
+        )
+
+
 def test_unknown_keys_are_refused() -> None:
     with pytest.raises(ValidationError, match="nullable"):
         parse_operation(

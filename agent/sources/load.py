@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 from urllib.parse import unquote, urlsplit
 from uuid import UUID
@@ -16,6 +16,7 @@ from sources.snapshot import (
     load_sections,
     read_source_file,
     record_source,
+    snapshot_path,
     store_sections,
     store_snapshot,
 )
@@ -39,6 +40,8 @@ class _Origin:
     kind: Literal["file", "web_page"]
     uri: str
     mime_type: str | None = None
+    sha256: str | None = None
+    """What a recorded file held when it was found."""
 
 
 def load_source(runtime: Runtime, run_id: UUID) -> LoadedSource:
@@ -78,7 +81,7 @@ def load_source(runtime: Runtime, run_id: UUID) -> LoadedSource:
         page = runtime.fetcher.fetch(origin.uri)
         content, mime_type = page.content, page.mime_type
     else:
-        content = read_source_file(root, origin.uri)
+        content = read_source_file(root, _kept_copy(root, origin.sha256) or origin.uri)
     retrieved_at = datetime.now(UTC)
     snapshot = store_snapshot(root, content)
     sections = load_sections(root, snapshot.sha256)
@@ -100,7 +103,7 @@ def load_source(runtime: Runtime, run_id: UUID) -> LoadedSource:
 
 
 def is_unchanged(runtime: Runtime, run_id: UUID, source: LoadedSource) -> bool:
-    """Tell whether an automatic run found what its task's last completed run read.
+    """Tell whether an automatic run found what its task's last completed run processed.
 
     Runs an admin started, one-off or re-run, always process their source.
     """
@@ -114,7 +117,12 @@ def is_unchanged(runtime: Runtime, run_id: UUID, source: LoadedSource) -> bool:
         last_sha256: Any = work.connection.scalar(
             select(sources.c.sha256)
             .join(runs, runs.c.source_id == sources.c.id)
-            .where(runs.c.task_id == run.task_id, runs.c.status == "completed")
+            .where(
+                runs.c.task_id == run.task_id,
+                runs.c.status == "completed",
+                # A run that skipped its source stored nothing, so it says nothing about it.
+                runs.c.summary["source_unchanged"].astext == "false",
+            )
             .order_by(runs.c.finished_at.desc())
             .limit(1)
         )
@@ -137,7 +145,12 @@ def _origin(work: Work, run_id: UUID) -> _Origin:
     runs, tasks, files = work.tables.runs, work.tables.tasks, work.tables.files
     row = work.connection.execute(
         select(
-            tasks.c.source, tasks.c.source_url, tasks.c.source_path, files.c.path, files.c.mime_type
+            tasks.c.source,
+            tasks.c.source_url,
+            tasks.c.source_path,
+            files.c.path,
+            files.c.mime_type,
+            files.c.sha256,
         )
         .select_from(runs)
         .join(tasks, tasks.c.id == runs.c.task_id)
@@ -153,7 +166,15 @@ def _origin(work: Work, run_id: UUID) -> _Origin:
     path = row.path or row.source_path
     if path is None:
         raise SourceError("The run has no file to read.")
-    return _Origin("file", path, row.mime_type if row.path else None)
+    return _Origin("file", path, row.mime_type if row.path else None, row.sha256)
+
+
+def _kept_copy(root: Path, sha256: str | None) -> str | None:
+    """Return the path of the copy the scan kept of a file, which may have changed since."""
+    if sha256 is None:
+        return None
+    path = snapshot_path(sha256)
+    return path if (root / path).exists() else None
 
 
 def _name(origin: _Origin) -> str:

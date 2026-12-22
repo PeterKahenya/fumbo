@@ -5,24 +5,19 @@ here, because only the agent's role may change the data store.
 """
 
 import logging
-import time
 from typing import Any
 from uuid import UUID
 
-import psycopg
 from celery import shared_task
 from celery.exceptions import SoftTimeLimitExceeded
-from psycopg.errors import LockNotAvailable
 from pydantic import JsonValue
 from sqlalchemy import func, select, update
-from sqlalchemy.exc import DBAPIError
 
 from crud.events import append_event
-from crud.locks import lock_dispatch, lock_structure
+from crud.locks import lock_dispatch, lock_structure, retry_when_busy
 from crud.rollback import RollbackError, apply_rollback
 from crud.rollback_plan import plan_rollback
 from crud.runs import FINISHED_STATUSES, has_active_run, has_running_rollback
-from crud.structure import DDL_LOCK_ATTEMPTS, DDL_LOCK_TIMEOUT_MS, DDL_RETRY_BACKOFF_SECONDS
 from logs import bind_run
 from runtime import Runtime, Work, unit_of_work, worker_runtime
 from tasks.heartbeat import heartbeat
@@ -56,6 +51,8 @@ def plan_run_rollback(runtime: Runtime, rollback_id: UUID) -> bool:
     """
     try:
         with unit_of_work(runtime) as work:
+            # Nothing may change between the queries that the plan is made from.
+            lock_structure(work)
             rollbacks, runs = work.tables.rollbacks, work.tables.runs
             asked = work.connection.execute(
                 select(rollbacks.c.run_id, runs.c.status)
@@ -68,8 +65,6 @@ def plan_run_rollback(runtime: Runtime, rollback_id: UUID) -> bool:
             if asked.status not in FINISHED_STATUSES:
                 _fail(work, rollback_id, "planning", NOT_FINISHED)
                 return True
-            # Nothing may change between the queries that the plan is made from.
-            lock_structure(work.connection)
             _ask_to_confirm(work, rollback_id, plan_rollback(work, asked.run_id).to_json())
     except Exception:
         # Recorded so the rollback doesn't stay "planning", then raised for Celery to log.
@@ -188,21 +183,13 @@ def _work_on(runtime: Runtime, rollback_id: UUID, run_id: UUID, task_id: UUID) -
 
 def _undo_when_free(runtime: Runtime, rollback_id: UUID, run_id: UUID, task_id: UUID) -> None:
     """Undo the run, retrying if another query holds one of its tables."""
-    for attempt in range(DDL_LOCK_ATTEMPTS):
-        try:
-            with unit_of_work(runtime) as work:
-                _undo(work, rollback_id, run_id)
-                work.send("runs.dispatch", str(task_id))
-        except (DBAPIError, psycopg.Error) as e:
-            original = e.orig if isinstance(e, DBAPIError) else e
-            if not isinstance(original, LockNotAvailable):
-                raise
-            if attempt == DDL_LOCK_ATTEMPTS - 1:
-                raise RollbackError(STORE_BUSY) from e
-            logger.info("A table lock is held elsewhere; retrying the rollback")
-            time.sleep(DDL_RETRY_BACKOFF_SECONDS * 2**attempt)
-        else:
-            return
+
+    def _attempt() -> None:
+        with unit_of_work(runtime) as work:
+            _undo(work, rollback_id, run_id)
+            work.send("runs.dispatch", str(task_id))
+
+    retry_when_busy(_attempt, busy=RollbackError(STORE_BUSY))
 
 
 def _undo(work: Work, rollback_id: UUID, run_id: UUID) -> None:
@@ -212,10 +199,7 @@ def _undo(work: Work, rollback_id: UUID, run_id: UUID) -> None:
     that heartbeats get through.
     """
     rollbacks, runs = work.tables.rollbacks, work.tables.runs
-    work.connection.execute(
-        select(func.set_config("lock_timeout", f"{int(DDL_LOCK_TIMEOUT_MS)}ms", True))
-    )
-    lock_structure(work.connection)
+    lock_structure(work, timeout=True)
     plan = plan_rollback(work, run_id)
     confirmed = work.connection.scalar(
         select(rollbacks.c.plan).where(rollbacks.c.id == rollback_id)

@@ -24,6 +24,7 @@ from sqlalchemy.dialects.postgresql import insert
 from crud.notifications import notify_admins
 from crud.runs import create_run
 from runtime import Runtime, unit_of_work, worker_runtime
+from sources.snapshot import MAX_FILE_BYTES, store_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -75,16 +76,20 @@ def scan_watched(runtime: Runtime) -> ScanResult:
     recorded: list[UUID] = []
     for path in _candidates(root):
         relative = path.relative_to(root).as_posix()
-        stat = path.stat()
-        signature = f"{stat.st_size}:{stat.st_mtime_ns}"
-        before_signature, _, before_sha = previous.get(relative, "").rpartition(":")
-        if before_signature != signature:
-            current[relative] = f"{signature}:"
+        try:
+            stat = path.stat()
+            signature = f"{stat.st_size}:{stat.st_mtime_ns}"
+            before_signature, _, sha256 = previous.get(relative, "").rpartition(":")
+            if before_signature != signature:
+                sha256 = ""  # new or still changing; the next scan tells
+            elif not sha256:
+                sha256 = _sha256(path)
+                if file_id := _record(runtime, path, relative, sha256, stat.st_size):
+                    recorded.append(file_id)
+        except OSError as e:
+            logger.warning("Couldn't read %s: %s; the next scan tries again", relative, e)
             continue
-        sha256 = before_sha or _sha256(path)
         current[relative] = f"{signature}:{sha256}"
-        if not before_sha and (file_id := _record(runtime, relative, sha256, stat.st_size)):
-            recorded.append(file_id)
 
     pipeline = runtime.redis.pipeline()
     pipeline.delete(seen_key)
@@ -119,8 +124,10 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _record(runtime: Runtime, relative: str, sha256: str, size: int) -> UUID | None:
+def _record(runtime: Runtime, path: Path, relative: str, sha256: str, size: int) -> UUID | None:
     """Record a settled file and start a run of each task that handles it.
+
+    A file that is too large to be a source isn't copied; its run says so.
 
     Returns:
         The new file's id, or `None` if this path already had this content.
@@ -150,6 +157,9 @@ def _record(runtime: Runtime, relative: str, sha256: str, size: int) -> UUID | N
             )
         ).all()
         handlers = [t.id for t in watchers if inside_watched.full_match(t.watch_pattern)]
+        if handlers and size <= MAX_FILE_BYTES:
+            # Kept now, as another file may take its place before the run starts.
+            store_snapshot(runtime.settings.files_root, path.read_bytes())
         for task_id in handlers:
             create_run(work, task_id, "file_arrival", trigger_file_id=file_id)
             work.send("runs.dispatch", str(task_id))

@@ -11,6 +11,7 @@ from langchain_core.messages import AIMessage
 from pydantic import Field
 
 from crud.ddl import StructureError
+from crud.locks import lock_rows, retry_when_busy
 from crud.operations import (
     APPROVAL_REQUIRED,
     OperationKind,
@@ -20,6 +21,7 @@ from crud.operations import (
     recorded_result,
     store_result,
 )
+from crud.previews import check_still_as_approved
 from crud.rows import RowError, SourceSection
 from crud.structure import change_structure
 from graph.context import RunContext
@@ -87,14 +89,24 @@ def write_rows_once(
         ApprovalError: If the operation needs an approval and this exact call has none.
     """
     context = call.context
-    with _recording_failure(call, kind), unit_of_work(context.runtime) as work:
-        done = recorded_result(work, context.run_id, str(call.tool_call_id))
-        if done is not None:
-            return answer(done)
-        operation_id = _begin(work, call, kind)
-        result = write(work, operation_id)
-        store_result(work, operation_id, result)
-    return answer(result)
+
+    def _write() -> dict[str, Any]:
+        with unit_of_work(context.runtime) as work:
+            lock_rows(work)
+            done = recorded_result(work, context.run_id, str(call.tool_call_id))
+            if done is not None:
+                return done
+            operation_id = _begin(work, call, kind)
+            result = write(work, operation_id)
+            store_result(work, operation_id, result)
+        return result
+
+    with _recording_failure(call, kind):
+        return answer(
+            retry_when_busy(
+                _write, busy=RowError("The data store is busy. Try the change again shortly.")
+            )
+        )
 
 
 def change_structure_once(call: Call, kind: OperationKind, operation: Operation) -> str:
@@ -113,6 +125,8 @@ def change_structure_once(call: Call, kind: OperationKind, operation: Operation)
 
     def _claim(work: Work) -> UUID:
         begun.append(_begin(work, call, kind))
+        if kind in APPROVAL_REQUIRED:
+            check_still_as_approved(work, begun[-1], operation)
         return begun[-1]
 
     def _result(table_id: UUID, description: dict[str, Any]) -> dict[str, Any]:

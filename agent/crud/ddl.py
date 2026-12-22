@@ -46,7 +46,8 @@ _TYPE_MAP: dict[tuple[str, str | None], str] = {
 }
 
 _SYSTEM_COLUMNS = sql.SQL(
-    '"_row_id" BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE, '
+    '"_row_id" BIGINT GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME {}), '
+    'CONSTRAINT {} UNIQUE ("_row_id"), '
     '"_run_id" UUID NOT NULL REFERENCES "management"."runs" ("id"), '
     '"_source_section" INTEGER, '
     '"_inserted_at" TIMESTAMPTZ NOT NULL DEFAULT now()'
@@ -81,8 +82,12 @@ def default_sql_type(json_type: str, format_: str | None) -> str:
 
 
 def object_name(*parts: str) -> str:
-    """Name a constraint or index from its parts, shortened with a hash if over 63 characters."""
-    name = "_".join(parts)
+    """Name a constraint, index or sequence from its parts, such as `rates.currency.idx`.
+
+    Tables and columns can't have a dot in their name, so different parts never give the
+    same name. One over 63 characters is shortened, and ends in a hash.
+    """
+    name = ".".join(parts)
     if len(name) <= MAX_IDENTIFIER_CHARS:
         return name
     digest = hashlib.sha256(name.encode()).hexdigest()[:8]
@@ -305,7 +310,12 @@ def _create_table(before: Schema, operation: CreateTable) -> PlannedChange:
         name=spec.name, title=spec.title, description=spec.description, columns=columns
     )
     parts: list[sql.Composable] = [_column_definition(c) for c in columns]
-    parts.append(_SYSTEM_COLUMNS)
+    parts.append(
+        _SYSTEM_COLUMNS.format(
+            sql.Identifier(DATA, object_name(table.name, "_row_id", "seq")),
+            _ident(object_name(table.name, "_row_id", "key")),
+        )
+    )
     parts.append(
         sql.SQL("CONSTRAINT {} PRIMARY KEY ({})").format(
             _ident(object_name(table.name, "pkey")),
@@ -366,11 +376,18 @@ def _replace_table_field(before: Schema, operation: ReplaceTableField) -> Planne
 
 
 def _rename_statements(table: TableSchema, old: str, new: str) -> list[sql.Composed]:
-    """Rename a table and the constraints and indexes named after it."""
+    """Rename a table and everything named after it, so another table can have the name."""
     statements = [sql.SQL("ALTER TABLE {} RENAME TO {}").format(_data(old), _ident(new))]
-    statements.append(
+    statements += [
         sql.SQL("ALTER TABLE {} RENAME CONSTRAINT {} TO {}").format(
-            _data(new), _ident(object_name(old, "pkey")), _ident(object_name(new, "pkey"))
+            _data(new), _ident(object_name(old, *parts)), _ident(object_name(new, *parts))
+        )
+        for parts in (("pkey",), ("_row_id", "key"))
+    ]
+    statements.append(
+        sql.SQL("ALTER SEQUENCE {} RENAME TO {}").format(
+            sql.Identifier(DATA, object_name(old, "_row_id", "seq")),
+            _ident(object_name(new, "_row_id", "seq")),
         )
     )
     for column in table.columns:
@@ -440,14 +457,14 @@ def _remove_table(before: Schema, operation: RemoveTable, archive_name: str) -> 
         column=None,
         after={name: t for name, t in before.items() if name != table.name},
         statements=[
-            sql.SQL("ALTER TABLE {} RENAME TO {}").format(_data(table.name), _ident(archive_name)),
+            *_rename_statements(table, table.name, archive_name),
             sql.SQL("ALTER TABLE {} SET SCHEMA {}").format(_data(archive_name), _ident(ARCHIVE)),
         ],
         inverse=[
             sql.SQL("ALTER TABLE {} SET SCHEMA {}").format(
                 sql.Identifier(ARCHIVE, archive_name), _ident(DATA)
             ),
-            sql.SQL("ALTER TABLE {} RENAME TO {}").format(_data(archive_name), _ident(table.name)),
+            *_rename_statements(table, archive_name, table.name),
         ],
         archive_ref=f"{ARCHIVE}.{archive_name}",
     )

@@ -12,11 +12,11 @@ from uuid import UUID
 
 import psycopg
 from psycopg import sql
-from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 from sqlalchemy import Table, select, update
 
 from crud.ddl import DATA
+from crud.locks import LOCK_CONFLICTS
 from crud.rollback_plan import RollbackPlan, RowChange, StructureChange
 from crud.schema_description import SYSTEM_COLUMNS, find_drift, restore_description
 from runtime import Work
@@ -40,6 +40,7 @@ def apply_rollback(work: Work, plan: RollbackPlan, rollback_id: UUID) -> None:
 
     Raises:
         LockNotAvailable: If another query holds a table for longer than `lock_timeout`.
+        DeadlockDetected: If it and another transaction waited for each other.
         RollbackError: If PostgreSQL refuses a step, or the tables don't match their
             description afterwards.
     """
@@ -54,7 +55,7 @@ def apply_rollback(work: Work, plan: RollbackPlan, rollback_id: UUID) -> None:
             undo.delete_inserted(after=at)
             undo.revert(list(together))
         undo.delete_inserted(after=None)
-    except LockNotAvailable:
+    except LOCK_CONFLICTS:
         raise  # the caller may try again
     except psycopg.Error as e:
         raise RollbackError(

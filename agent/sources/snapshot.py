@@ -70,10 +70,15 @@ def read_source_file(files_root: Path, path: str) -> bytes:
     return content
 
 
+def snapshot_path(sha256: str) -> str:
+    """Return where content is kept, relative to the files root."""
+    return f"{SNAPSHOTS_FOLDER}/{sha256}"
+
+
 def store_snapshot(files_root: Path, content: bytes) -> Snapshot:
     """Store content under its hash, unless it is already there."""
     digest = hashlib.sha256(content).hexdigest()
-    path = f"{SNAPSHOTS_FOLDER}/{digest}"
+    path = snapshot_path(digest)
     _write_once(files_root / path, content)
     return Snapshot(sha256=digest, path=path, size_bytes=len(content))
 

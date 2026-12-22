@@ -73,7 +73,7 @@ def record_operation(
             args=dict(args),
             args_digest=args_digest(args),
             status="applied",
-            applied_at=func.now(),
+            applied_at=work.changed_at,
         )
         .returning(operations.c.id)
     )
@@ -145,7 +145,7 @@ def claim_operation(work: Work, run_id: UUID, tool_call_id: str, args: Mapping[s
             operations.c.status == "approved",
             operations.c.args_digest == args_digest(args),
         )
-        .values(status="applied", applied_at=func.now())
+        .values(status="applied", applied_at=work.changed_at)
         .returning(operations.c.id)
     )
     if operation_id is None:

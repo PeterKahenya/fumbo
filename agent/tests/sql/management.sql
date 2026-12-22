@@ -199,6 +199,7 @@ CREATE TABLE operations (
     applied_at   timestamptz,
     UNIQUE (run_id, tool_call_id)
 );
+CREATE INDEX operations_result_table ON operations ((result ->> 'table_id'), applied_at);
 
 -- Rollbacks ---------------------------------------------------------------------------------
 

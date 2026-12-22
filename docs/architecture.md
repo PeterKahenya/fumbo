@@ -292,7 +292,7 @@ agent/
 │   ├── approvals.py     # opening an approval and reading its decisions
 │   ├── summary.py       # the run summary, from operations and the journal
 │   ├── events.py        # run_events with gap-free seq, published after commit
-│   ├── locks.py         # advisory locks, one namespace each
+│   ├── locks.py         # advisory locks, one namespace each, and retries when busy
 │   ├── structure.py     # applies a structure change: lock, live check, DDL, description, journal; retries on lock timeout
 │   ├── notifications.py # one per active admin; email_wanted copied from the setting
 │   ├── rollback_plan.py # what a rollback can undo, and which later runs stand in the way
@@ -761,6 +761,7 @@ erDiagram
 | `run_events` | Unique `(run_id, seq)` | Ordered, gap-free replay |
 | `approvals` | Index on `(status, expires_at)` | Finding approvals that have timed out |
 | `operations` | Unique `(run_id, tool_call_id)` | Links a tool call to its approval and journal |
+| `operations` | Index on `((result ->> 'table_id'), applied_at)` | Rollback planning: later runs that skipped a table's rows |
 | `files` | Unique `(origin, path, sha256)` | A file is detected once; a changed file is a new file |
 | `sources` | Unique `(sha256, origin_uri)` | Identical content from the same place is stored once |
 | `data_tables` | Unique `name` where `removed_at IS NULL`; GIN index on `search_vector` | Catalogue search (spec 13) |
@@ -779,6 +780,7 @@ Extracted data lives in the `data` schema. The agent designs these tables, but t
 - **Types** come from the column's JSON Schema `type` and `format` (for example `string` + `date` → `DATE`, `number` → `NUMERIC`, `object` → `JSONB`), or from `x-sql-type` when the agent needs a precise type such as `NUMERIC(6,3)`.
 - **Every table has a primary key** that is the data's business key, such as `observation_date`, or `currency` + `observation_date`. It never includes the source document or the run, which provenance already records (§4.5). Otherwise the same figure re-reported in a later source would be stored again instead of being matched. The key is what makes duplicate and revision detection exact (§5.8).
 - **Relationships** (`x-references`) become real `FOREIGN KEY` constraints, each with an index on the referencing columns. PostgreSQL doesn't create those indexes, and related-table views and rollback checks join on them.
+- **Constraints, indexes and sequences** are named after their table and column, joined with dots, such as `exchange_rates.currency.idx`. Names can't hold a dot, so two never collide. They are renamed with their table, also when it moves to `data_archive`, so its name can be used and archived again.
 - **System columns** are added to every table. The agent can't write them, and they are hidden from the tools' view of the schema:
 
 | Column | Type | Meaning |
@@ -786,7 +788,7 @@ Extracted data lives in the `data` schema. The agent designs these tables, but t
 | `_row_id` | `bigint GENERATED ALWAYS AS IDENTITY`, unique | Stable row identity for provenance, the journal and paging |
 | `_run_id` | `uuid NOT NULL REFERENCES management.runs` | The run that inserted the row |
 | `_source_section` | `int` | The section of that run's source the row came from (`sources.sections`) |
-| `_inserted_at` | `timestamptz NOT NULL DEFAULT now()` | When it was inserted |
+| `_inserted_at` | `timestamptz NOT NULL DEFAULT now()` | When it was inserted. The tools set it (§5.3). |
 
 - Every table also gets an index on `_run_id`, which rollback (`DELETE … WHERE _run_id = …`) and provenance use.
 - Table and column descriptions are also written as `COMMENT ON`, so database tools show them. The schema description stays the source of truth.
@@ -943,7 +945,7 @@ The Celery tasks:
 | `runs.recover(run_id)` | runs | sweep, a worker shutting down | Takes over a running run that has no heartbeat, which is how a lost or stopping worker's run is handed on, and carries on from its last checkpoint. Taking it sets the heartbeat, so a duplicate message does nothing. |
 | `runs.sweep()` | default | beat, every minute | Recovers from lost workers and lost messages. When a run's heartbeat is older than 5 minutes, the worker was lost: if the run has a cancel request, sweep finishes it as cancelled; otherwise, the first time, sweep resumes the run from its last checkpoint (§5.11), and the second time, it fails the run. It fails rollbacks whose heartbeat stopped. It re-sends: `runs.dispatch` for tasks with queued runs and nothing active; `runs.execute` for runs dispatched but never started; `runs.resume` for runs still awaiting approval after their approval was closed; `runs.recover` for runs handed over but not taken; `runs.plan_rollback` and `runs.rollback` for rollbacks stuck in planning, or confirmed but not started; and `notify.email` for notifications with `email_wanted` that are still not emailed after 5 minutes, giving up after a day. Every task it re-sends is guarded by status, so a re-send never does work twice. |
 | `schedule.tick()` | default | beat, every minute | Creates runs for enabled recurring tasks whose `next_run_at` has passed, then moves `next_run_at` on with croniter in the task's time zone. For example, the CBK bulletin publishes on Fridays at 15:00 EAT, so the task could use `30 15 * * 5` in `Africa/Nairobi`. |
-| `watch.scan()` | default | beat, every 15 s | Skips the scan unless `watch_interval_seconds` has passed since the last one. Then walks `watched/`, ignoring hidden, partial and still-changing files. Hashes each new file, matches it against the file-arrival tasks' patterns, and creates runs or flags the file as unhandled. A file that matches several tasks starts a run of each. The time of the last scan is kept in Redis (`fumbo:watch:last_scan`); losing it only makes the next scan early. |
+| `watch.scan()` | default | beat, every 15 s | Skips the scan unless `watch_interval_seconds` has passed since the last one. Then walks `watched/`, ignoring hidden, partial and still-changing files. Hashes each new file, matches it against the file-arrival tasks' patterns, and creates runs or flags the file as unhandled. A file that matches several tasks starts a run of each. The file is snapshotted before its runs are created, and they read that copy, so a file that is overwritten straight away is still read. A file that can't be read is logged and tried again at the next scan. The time of the last scan is kept in Redis (`fumbo:watch:last_scan`); losing it only makes the next scan early. |
 | `approvals.expire()` | default | beat, every minute | Closes pending approvals past `expires_at` with the same conditional update the service uses (§5.7). Only operations still undecided become `timed_out`; decided ones keep their decision. Then sends `runs.resume`. |
 | `notify.email(notification_ids)` | default | agent | Sends email over SMTP, with retries |
 | `maintenance.prune()` | default | beat, daily | Deletes checkpoints of runs that finished more than 30 days ago. The run's events, summary and journal stay, so nothing in the run log is lost. |
@@ -954,7 +956,7 @@ Deleting a task (a soft delete) sets its queued runs to `cancelled`. A run alrea
 
 **Run numbers.** Whoever inserts a run numbers it in the same transaction: `UPDATE tasks SET last_run_number = last_run_number + 1 WHERE id = … RETURNING last_run_number`. The row lock serialises runs of one task, so numbers never repeat or skip, and a cancelled or rolled-back run keeps its number. The interface names a run by its task and number ("CBK weekly bulletin #148"); the API addresses it by ID.
 
-Runs of *different* tasks can run in parallel. Two of them might change the same table, so every structure change takes an exclusive PostgreSQL advisory lock inside its transaction. Row writes take the shared form of the same lock, so they wait for structure changes but not for each other. Every tool checks its input against the **live** schema description, not the agent's copy from the start of the run. If two runs both try to create the same table, the second gets a clear "already exists" result and adapts.
+Runs of *different* tasks can run in parallel. Two of them might change the same table, so every structure change takes an exclusive PostgreSQL advisory lock inside its transaction. Row writes take the shared form of the same lock, so they wait for structure changes but not for each other. Every transaction that changes or previews the data store takes this lock *first*, before it reads the schema description or locks any row. Otherwise it could wait while holding a run's row that a rollback's `DROP TABLE` needs, or act on a table that has just been renamed. Once it has the lock, it reads the clock, and stamps everything it records with that one time (`_inserted_at`, `changed_at`, `applied_at`, `removed_at`). `now()` won't do: it is when the transaction began, possibly before a change that it then waited for, and rollback relies on the order. Rows are inserted in key order, and a transaction that still meets a deadlock is tried again. Every tool checks its input against the **live** schema description, not the agent's copy from the start of the run. If two runs both try to create the same table, the second gets a clear "already exists" result and adapts.
 
 ### 5.4 Inside the agent
 
@@ -1003,6 +1005,7 @@ flowchart TB
 1. *Cancel check.* Before each model call and each tool call, it reads `runs.cancel_requested_at`. If it is set, the run stops there (§5.11). The same check stops a run that another worker has taken over, or whose worker is shutting down.
 2. *Tool errors → messages.* An exception becomes an error `ToolMessage` the model can react to.
 3. *Human in the loop.* First, each gated call is checked and previewed, and recorded as a proposed `operations` row. A call that could never be applied, such as one with a wrong path or a filter that matches nothing, goes straight back to the model as an error, so no admin is asked about it. Then the run pauses on the rest. `interrupt_on` is built from one `APPROVAL_REQUIRED` set in code that mirrors Appendix A. Parallel tool calls are turned off where the provider allows it, so a model turn usually proposes one change. An approval can still hold several operations.
+   Before each model call, once the conversation passes about 100,000 tokens, older answers of the reading tools are replaced by a note that they can be read again. The stored conversation keeps them.
 4. *Approval guard and journaling.* Before a gated tool writes anything, the guard claims its `operations` row inside the tool's own transaction: `UPDATE operations SET status = 'applied' WHERE run_id = … AND tool_call_id = … AND status = 'approved' AND args_digest = <sha256 of this call's canonical arguments> RETURNING id`. No row back means there is no approval for these exact arguments, and the tool raises. The claim commits with the write, so an approval is used once. If the write fails, the transaction rolls back and the guard records the operation as `failed`. After any write, it records the operation's result.
 5. *Plan.* LangChain's `TodoListMiddleware` gives the model a `write_todos` tool. The prompt asks for a plan after reading the outline and before the first write, and for the plan to be kept current. Each call is stored as a `plan` event with every step and its state (pending, in progress or done). The live run shows the plan and "Step 4 of 10" from the latest one (spec 11).
 
@@ -1010,7 +1013,7 @@ flowchart TB
 
 **Sources** are read before the first model call. Files come from an upload, a fixed path, or the watched location. Every path is resolved inside the files root, and the service rejects a `source_path` outside it when the task is saved. Web pages are fetched with httpx. A document given by URL, such as a PDF, is a web-page task: the fetched content is converted according to its type. The content is snapshotted (§4.5), then converted: CSV and Excel are read directly, and everything else goes through docling into Markdown sections with tables kept as tables. docling records the page of every element, so each section keeps its title and the pages it covers, stored in `sources.sections`. A section over 40,000 characters is split into parts, a table's parts each repeating its header, so every section fits a tool result. Web pages, CSV and Excel files have sections but no pages; the interface then counts sections instead of pages.
 
-If a scheduled or file-arrival run finds the same source content (same `sha256`) that this task has already processed in a completed run, it completes straight away with "source unchanged" and makes no model calls. A re-run always processes the source.
+If a scheduled or file-arrival run finds the same source content (same `sha256`) that this task's last completed run processed, it completes straight away with "source unchanged" and makes no model calls. Runs that were skipped this way don't count, so a source whose run was rolled back is read again. A re-run always processes the source.
 
 ### 5.5 Tools (Appendix A)
 
@@ -1070,12 +1073,12 @@ Structure changes must not stall dashboards. Each DDL statement runs with `SET L
    |---|---|
    | `create_table` | The table and its columns, and the DDL |
    | `remove_table` | Row count. A table that others reference is refused, not proposed. |
-   | `change_column` | Before and after, the DDL, how many values would not convert, and whether it rewrites the table |
+   | `change_column` | Before and after, the DDL, how many values would not convert, how many would be altered (such as rounded), and whether it rewrites the table |
    | `remove_column` | How many non-null values would be archived |
    | `update_rows` | The matching rows, frozen into `operations.target_rows` (each row's `_row_id` and a hash of its values); before → after for up to 20 of them; whether these are revisions |
    | `delete_rows` | The matching rows, frozen the same way, and a sample |
 
-   Every preview also carries the model's `reason`, which every gated tool requires, and names the source section the change came from, with its title and pages, so the admin can check the figure against the page. Every operation also stores `args_digest`, which the guard checks (§5.4). An update or delete that matches more than 10,000 rows is refused at preview, and the agent must narrow it. When an approved update or delete runs, it touches only the frozen rows: rows added after the preview are never changed. If any frozen row has changed since the preview (its hash no longer matches), the operation fails with "rows changed since approval", and the agent can propose it again.
+   Every preview also carries the model's `reason`, which every gated tool requires, and names the source section the change came from, with its title and pages, so the admin can check the figure against the page. Every operation also stores `args_digest`, which the guard checks (§5.4). An update or delete that matches more than 10,000 rows is refused at preview, and the agent must narrow it. When an approved update or delete runs, it touches only the frozen rows: rows added after the preview are never changed. If any frozen row has changed since the preview (its hash no longer matches), the operation fails with "rows changed since approval", and the agent can propose it again. An approved structure change is previewed again just before it runs, and fails the same way if the table was replaced or its preview would now say something else, such as more rows to remove.
 
 3. The run is set to `awaiting_approval`. Admins get an in-app notification, plus email if `email_on_approval_needed` is on. The worker exits.
 4. An admin decides each operation in the approval: **approve**, **reject**, or **give feedback** (a rejection with a message, so the agent can propose something better). Each decision is recorded with `UPDATE operations … WHERE status = 'proposed'`. When the last one is in, the service closes the approval with `UPDATE approvals SET status = 'decided' WHERE id = … AND status = 'pending' RETURNING id`, and sends `runs.resume` only if a row came back.
@@ -1086,7 +1089,7 @@ Structure changes must not stall dashboards. Each DDL statement runs with `SET L
 
 `insert_row` and `insert_rows` use the table's primary key:
 - `INSERT … ON CONFLICT (key) DO NOTHING RETURNING key` inserts the new rows.
-- For rows that conflicted, the stored row is read and compared column by column. A row with identical values is a **duplicate**: it is skipped and counted. A row with different values is a **revision candidate**, returned to the model as `{key, column, stored, new}`. A value missing from the new source doesn't count as a revision.
+- For rows that conflicted, the stored row is read and compared column by column. A row with identical values is a **duplicate**: it is skipped and counted. A row with different values is a **revision candidate**, returned to the model as `{key, column, stored, new}`, up to 100 of them with the total. A value missing from the new source doesn't count as a revision.
 - The prompt tells the agent to submit revision candidates through `update_rows` with `revision: true`. That needs approval, so a stored figure never changes without one (spec 6).
 
 So running the same source twice stores nothing new (spec 6 *Done when*), and the summary shows the duplicates skipped.

@@ -7,14 +7,15 @@ from typing import Any
 from uuid import UUID
 
 import pytest
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.outputs import ChatResult
 from langchain_core.tools import BaseTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
 import graph.agent
 import graph.middleware
-from graph.model import Script, ScriptedChatModel
+from graph.agent import KEPT_READS
+from graph.model import Script, ScriptedChatModel, ScriptedToolCall
 from runtime import Runtime
 from tasks.runs import execute_run
 from tests.agent_helpers import (
@@ -33,6 +34,7 @@ from tests.agent_helpers import (
 from tests.conftest import RATES_URL, Connection
 from tests.doubles import FakeFetcher, RecordingPublisher
 from tests.factories import insert_run, insert_task
+from tools.write import MAX_REVISIONS_LISTED
 
 RATES = "currency, observation_date::text, kes_per_unit::text, _source_section, _run_id"
 DONE = turn(says="Done.")
@@ -319,6 +321,85 @@ def test_a_source_that_changed_and_changed_back_is_read_again(
     fetcher.serve(RATES_URL, "a,b\n1,2\n")
     play(runtime, postgresql, task, DONE)
     fetcher.serve(RATES_URL, original)
+
+    run_id = play(runtime, postgresql, task, DONE, trigger="recurring")
+
+    assert run_row(postgresql, run_id)["summary"]["source_unchanged"] is False
+
+
+def test_text_the_database_cannot_hold_is_cleaned_out_of_what_the_model_says(
+    postgresql: Connection, runtime: Runtime
+) -> None:
+    """Text copied from a damaged PDF can hold a NUL, which PostgreSQL has no room for."""
+    task = insert_task(postgresql)
+    with_tables(runtime, postgresql, task)
+    insert = call("insert_row", table="currencies", row={"code": "E\0UR\ud800"}, source_section=1)
+
+    run_id = play(runtime, postgresql, task, turn(insert, says="One\0 row."), DONE)
+
+    assert run_row(postgresql, run_id)["status"] == "completed"
+    assert "EUR" in [row[0] for row in stored(postgresql, "currencies", "code, _run_id")]
+
+
+def test_text_the_database_cannot_hold_is_cleaned_out_of_the_source(
+    postgresql: Connection, runtime: Runtime, fetcher: FakeFetcher
+) -> None:
+    fetcher.serve(RATES_URL, "Na\0me,KES\nU\0SD,129.33\n")
+    read = call("read_source", section=1)
+
+    run_id = play(runtime, postgresql, insert_task(postgresql), turn(read), DONE)
+
+    assert run_row(postgresql, run_id)["status"] == "completed"
+
+
+def test_sections_read_long_ago_make_way_once_the_conversation_is_long(
+    postgresql: Connection, runtime: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("graph.agent.LONG_CONVERSATION_TOKENS", 10)
+    turns = [turn(call("read_source", section=1)) for _ in range(KEPT_READS + 2)]
+    model = ListeningModel(script=Script(turns=[*turns, DONE]))
+    run_id = dispatched_run(postgresql, insert_task(postgresql))
+
+    execute_run(replace(runtime, model=model), run_id)
+
+    assert run_row(postgresql, run_id)["status"] == "completed"
+    answers = [str(m.text) for m in model.heard[-1] if isinstance(m, ToolMessage)]
+    cleared = ["129.33" not in text for text in answers]
+    assert cleared == [True, True] + [False] * KEPT_READS
+    assert "read it again" in answers[0]
+
+
+def test_only_so_many_revisions_are_listed_in_one_answer(
+    postgresql: Connection, runtime: Runtime
+) -> None:
+    task = insert_task(postgresql)
+    with_tables(runtime, postgresql, task)
+
+    def _insert(value: int) -> ScriptedToolCall:
+        rows = [
+            {"currency": "USD", "observation_date": f"2026-{m:02}-{d:02}", "kes_per_unit": value}
+            for m in range(1, 13)
+            for d in range(1, 29)
+        ]
+        return call("insert_rows", table="exchange_rates", rows=rows, source_section=1)
+
+    run_id = play(runtime, postgresql, task, turn(_insert(1)), turn(_insert(2)), DONE)
+
+    output = events(postgresql, run_id, "tool_result")[-1][1]["output"]
+    answer = json.loads(output)
+    assert answer["revisions_found"] == 336
+    assert len(answer["revisions"]) == MAX_REVISIONS_LISTED
+
+
+def test_a_source_whose_rows_were_rolled_back_is_read_again(
+    postgresql: Connection, runtime: Runtime
+) -> None:
+    """The runs since found it unchanged, but none of them stored anything from it."""
+    task = insert_task(postgresql)
+    first = play(runtime, postgresql, task, DONE)
+    play(runtime, postgresql, task, DONE, trigger="recurring")
+    postgresql.execute("UPDATE management.runs SET status = 'rolled_back' WHERE id = %s", [first])
+    postgresql.commit()
 
     run_id = play(runtime, postgresql, task, DONE, trigger="recurring")
 

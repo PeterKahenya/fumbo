@@ -14,6 +14,7 @@ from runtime import Work
 from tools.calls import Call, ReasonArg, SourceSectionArg, write_rows_once
 
 MAX_ROWS_PER_CALL = 1_000
+MAX_REVISIONS_LISTED = 100  # each is an entry of its own, and the answer goes to the model
 
 
 @tool
@@ -38,7 +39,8 @@ def insert_rows(
 
     Rows whose key is already stored are skipped, so there is no need to look for
     duplicates first. The answer counts the rows `inserted` and `already_stored`, and
-    lists `revisions`: stored values that differ from yours, which were not changed.
+    lists `revisions`: stored values that differ from yours, which were not changed. It
+    lists the first 100 of the `revisions_found`.
     If any row is wrong, none is stored and the error says why.
     """
     return _insert(runtime, "insert_rows", table, rows, source_section)
@@ -118,7 +120,8 @@ def _insert(
             "table": table,
             "inserted": done.inserted,
             "already_stored": done.already_stored,
-            "revisions": done.revisions,
+            "revisions": done.revisions[:MAX_REVISIONS_LISTED],
+            "revisions_found": len(done.revisions),
         }
 
     return write_rows_once(call, kind, _write)

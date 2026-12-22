@@ -1,13 +1,16 @@
 """Pausing for approval, deciding and resuming, with a scripted model (F12.1)."""
 
 import json
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
+from crud.locks import lock_rows
 from crud.operations import ApprovalError, args_digest, claim_operation
+from crud.rows import SourceSection, insert_rows
 from graph.model import ScriptedToolCall
 from runtime import Runtime, unit_of_work
 from tasks.approvals import expire_approvals
@@ -30,8 +33,8 @@ from tests.agent_helpers import (
 )
 from tests.conftest import Connection
 from tests.doubles import RecordingSender
-from tests.factories import insert_task, insert_user, update_settings
-from tests.structure_helpers import CURRENCIES_TABLE
+from tests.factories import insert_run, insert_task, insert_user, update_settings
+from tests.structure_helpers import CURRENCIES_TABLE, EXCHANGE_RATES_TABLE, apply
 
 DONE = turn(says="Done.")
 RATE = "/properties/exchange_rates/items/properties/kes_per_unit"
@@ -255,6 +258,92 @@ def test_a_type_change_counts_the_values_that_would_not_convert(
 
 
 @pytest.mark.parametrize(
+    ("value", "altered"),
+    [
+        ({"type": "integer"}, 2),
+        ({"type": "number", "x-sql-type": "NUMERIC(12,1)"}, 2),
+        ({"type": "number", "x-sql-type": "NUMERIC(14,6)"}, 0),
+        ({"type": "string"}, 0),
+    ],
+)
+def test_a_type_change_counts_the_values_it_would_round(
+    postgresql: Connection, runtime: Runtime, task: UUID, value: dict[str, Any], altered: int
+) -> None:
+    replace_rate = {
+        "op": "replace",
+        "path": RATE,
+        "value": value | {"title": "KES per unit", "description": "Mean rate."},
+    }
+
+    run_id = play(
+        runtime,
+        postgresql,
+        task,
+        turn(call("change_column", operation=replace_rate, **WHY)),
+        DONE,
+    )
+
+    assert operations_of(postgresql, run_id)[-1]["preview"]["altered"] == altered
+
+
+def test_a_type_change_counts_the_text_it_would_round(
+    postgresql: Connection, runtime: Runtime, task: UUID
+) -> None:
+    path = "/properties/currencies/items/properties/note"
+    note = {"type": "string", "title": "Note", "description": "Free text."}
+    as_number = note | {"type": "number", "x-sql-type": "NUMERIC(6,1)"}
+    rows = [{"code": "EUR", "note": "1.25"}, {"code": "GBP", "note": "1.50"}]
+    turns = [
+        call("add_column", operation={"op": "add", "path": path, "value": note}, source_section=1),
+        call("insert_rows", table="currencies", rows=rows, source_section=1),
+        call("change_column", operation={"op": "replace", "path": path, "value": as_number}, **WHY),
+    ]
+
+    run_id = play(runtime, postgresql, task, *(turn(c) for c in turns), DONE)
+
+    preview = operations_of(postgresql, run_id)[-1]["preview"]
+    assert (preview["unconvertible"], preview["altered"]) == (0, 1)
+
+
+def _add_row(runtime: Runtime, run: UUID) -> None:
+    with unit_of_work(runtime) as work:
+        insert_rows(
+            work, run, "exchange_rates", [USD_16], section=1, sections=[SourceSection(1, "", [])]
+        )
+
+
+def _make_the_table_again(runtime: Runtime, run: UUID) -> None:
+    remove = {"op": "remove", "path": "/properties/exchange_rates"}
+    apply(runtime, run, "remove_table", remove)
+    apply(runtime, run, "create_table", EXCHANGE_RATES_TABLE)
+
+
+@pytest.mark.parametrize("meanwhile", [_add_row, _make_the_table_again])
+def test_a_table_that_changed_since_its_removal_was_approved_stays(
+    postgresql: Connection,
+    runtime: Runtime,
+    task: UUID,
+    meanwhile: Callable[[Runtime, UUID], None],
+) -> None:
+    """The admin agreed to lose what the preview showed, not what came after it."""
+    remove = {"op": "remove", "path": "/properties/exchange_rates"}
+    played = playing(runtime, turn(call("remove_table", operation=remove, **WHY)), DONE)
+    run_id = dispatched_run(postgresql, task)
+    execute_run(played, run_id)
+    other = insert_run(postgresql, insert_task(postgresql, name="Another"), status="completed")
+
+    meanwhile(runtime, other)
+    decide(postgresql, run_id, ("approved", None))
+    resume_run(played, run_id)
+
+    [operation] = operations_of(postgresql, run_id)
+    assert operation["status"] == "failed"
+    assert "changed since" in operation["error"]
+    assert run_row(postgresql, run_id)["status"] == "completed"
+    assert stored(postgresql, "exchange_rates", RATES) is not None
+
+
+@pytest.mark.parametrize(
     ("bad", "says"),
     [
         (call("create_table", operation=CURRENCIES_TABLE, **WHY), "already"),
@@ -405,6 +494,7 @@ def test_the_guard_refuses_changed_arguments_and_a_second_claim(
 
     def claim(args: dict[str, Any]) -> None:
         with unit_of_work(runtime) as work:
+            lock_rows(work)
             claim_operation(work, run_id, proposed.id, args)
 
     with pytest.raises(ApprovalError):  # not decided yet

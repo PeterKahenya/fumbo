@@ -13,6 +13,7 @@ from uuid import UUID
 import pytest
 
 from crud.ddl import StructureError
+from crud.locks import lock_structure
 from crud.rollback import apply_rollback
 from crud.rollback_plan import RollbackPlan, plan_rollback
 from crud.rows import (
@@ -31,7 +32,12 @@ from runtime import Runtime, unit_of_work
 from schema.description import ColumnSchema
 from tests.conftest import Connection
 from tests.factories import insert_row, insert_run, insert_task
-from tests.structure_helpers import CURRENCIES_TABLE, apply, create_example_tables
+from tests.structure_helpers import (
+    CURRENCIES_TABLE,
+    EXCHANGE_RATES_TABLE,
+    apply,
+    create_example_tables,
+)
 
 SECTIONS = [SourceSection(1, "rates", [1])]
 CODE = "/properties/currencies/items/properties"
@@ -91,6 +97,7 @@ class Store:
     def roll_back(self, run: UUID) -> RollbackPlan:
         rollback = insert_row(self.postgresql, "rollbacks", {"run_id": run, "status": "running"})
         with unit_of_work(self.runtime) as work:
+            lock_structure(work)
             plan = plan_rollback(work, run)
             apply_rollback(work, plan, rollback)
         return plan
@@ -209,6 +216,12 @@ CHANGES: dict[str, Change] = {
         s.change(r, "change_table", "replace", f"{RATES}/title", "FX"),
         s.change(r, "change_table", "replace", f"{RATES}/description", "It's; new."),
     ),
+    "remove two tables of one name": lambda s, r: [
+        s.change(r, "remove_table", "remove", RATES),
+        s.change(r, "create_table", "add", RATES, EXCHANGE_RATES_TABLE["value"]),
+        s.insert(r, "exchange_rates", rate("USD", 20)),
+        s.change(r, "remove_table", "remove", RATES),
+    ],
     "remove a table": lambda s, r: s.change(r, "remove_table", "remove", RATES),
     "fill, then remove a table": lambda s, r: (
         s.insert(r, "exchange_rates", rate("USD", 15)),
@@ -482,7 +495,7 @@ def test_what_is_free_is_reverted_and_the_rest_stays(store: Store) -> None:
 
     plan = store.roll_back(run).to_json()
 
-    assert [c["code"] for c in store.rows("currencies")] == ["USD", "EUR", "GBP"]
+    assert {c["code"] for c in store.rows("currencies")} == {"USD", "EUR", "GBP"}
     assert "note" not in store.rows("exchange_rates")[0]
     assert {(r["change"], r["count"]) for r in plan["reverts"]} == {
         ("add_column", 1),

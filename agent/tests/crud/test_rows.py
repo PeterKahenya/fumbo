@@ -1,6 +1,7 @@
 """Row tools: inserts with duplicates and revisions, reads, updates, deletes (§5.8, F9.2)."""
 
 import json
+import resource
 from typing import Any
 from uuid import UUID
 
@@ -445,6 +446,53 @@ def test_query_data_runs_checked_sql(runtime: Runtime, run_id: UUID) -> None:
     assert result.rows == [{"currency": "USD", "n": 2}]
 
 
+@pytest.mark.parametrize("huge", ["1e5000", "-1e999999", "1e-999999"])
+@pytest.mark.parametrize("sql_type", ["NUMERIC(12,4)", "NUMERIC", "DOUBLE PRECISION"])
+def test_a_number_beyond_any_figure_is_refused(
+    runtime: Runtime, run_id: UUID, huge: str, sql_type: str
+) -> None:
+    rate = {"type": "number", "title": "KES", "description": "Rate.", "x-sql-type": sql_type}
+    path = "/properties/exchange_rates/items/properties/kes_per_unit"
+    if sql_type != "NUMERIC(12,4)":
+        apply(runtime, run_id, "change_column", {"op": "replace", "path": path, "value": rate})
+
+    with pytest.raises(RowError, match="kes_per_unit must be a number"):
+        _insert(runtime, run_id, [USD_RATES[0] | {"kes_per_unit": huge}])
+
+
+def test_query_data_fetches_only_the_rows_it_returns(
+    postgresql: Connection, runtime: Runtime, run_id: UUID
+) -> None:
+    """A worker must not hold a whole table in memory because the model asked for it."""
+    postgresql.execute(
+        "INSERT INTO data.currencies (code, _run_id) "
+        "SELECT number || repeat('x', 300), %s FROM generate_series(1, 200000) number",
+        [run_id],
+    )
+    postgresql.commit()
+    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+
+    with unit_of_work(runtime) as work:
+        result = query_data(work, runtime.database.reader, "SELECT * FROM currencies", limit=5)
+
+    assert len(result.rows) == 5
+    assert result.truncated is True
+    grown = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before
+    assert grown < before / 10  # all the rows would take 60 MB and more
+
+
+def test_a_search_that_takes_too_long_is_an_error_the_model_can_react_to(
+    runtime: Runtime, run_id: UUID, connect_as: ConnectAs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("crud.rows.QUERY_TIMEOUT_MS", 50)
+    blocker = connect_as("fumbo_agent")
+    blocker.autocommit = False
+    blocker.execute("LOCK TABLE data.currencies IN ACCESS EXCLUSIVE MODE")
+
+    with pytest.raises(RowError, match="too long"), unit_of_work(runtime) as work:
+        search_rows(work, "currencies", [], limit=5)
+
+
 def test_query_data_runs_as_the_reader_role(
     runtime: Runtime, run_id: UUID, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -468,7 +516,7 @@ def test_query_data_runs_as_the_reader_role(
     ("sql", "message"),
     [
         ("SELECT pg_sleep(1)", "statement timeout"),
-        ("CREATE TABLE data.sneaky (x int)", "read-only transaction"),
+        ("SELECT lo_create(0)", "read-only transaction"),
     ],
 )
 def test_query_data_runs_read_only_with_a_statement_timeout(

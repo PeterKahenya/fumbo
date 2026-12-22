@@ -2,17 +2,16 @@
 
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
 import pytest
 from psycopg.errors import LockNotAvailable
-from sqlalchemy import Connection as SAConnection
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
-import crud.structure
+import crud.locks
 from crud.ddl import StructureError
 from crud.locks import lock_rows, lock_structure
 from crud.schema_description import find_drift, load_schema
@@ -27,7 +26,7 @@ from tests.structure_helpers import (
     create_example_tables,
 )
 
-type Lock = Callable[[SAConnection], None]
+type Lock = Callable[[Work], None]
 
 
 @pytest.fixture
@@ -381,31 +380,67 @@ def test_drift_lists_a_change_made_outside_the_tools(
     ]
 
 
+def _table_with(name: str, *columns: str) -> dict[str, Any]:
+    """An operation that creates a table with text columns, the first of them its key."""
+    properties: dict[str, Any] = {
+        column: {"type": "string", "title": column, "description": "Text."} for column in columns
+    }
+    properties[columns[0]] |= {"x-nullable": False, "x-primary-key": True}
+    return {
+        "op": "add",
+        "path": f"/properties/{name}",
+        "value": {
+            "name": name,
+            "title": name,
+            "description": "A table.",
+            "type": "array",
+            "items": {"type": "object", "properties": properties},
+        },
+    }
+
+
+def test_tables_of_the_same_name_can_be_removed_one_after_another(
+    postgresql: Connection, runtime: Runtime, run_id: UUID
+) -> None:
+    for _ in range(3):
+        apply(runtime, run_id, "create_table", _table_with("notes", "id"))
+        apply(runtime, run_id, "remove_table", {"op": "remove", "path": "/properties/notes"})
+
+    kept = postgresql.execute(
+        "SELECT count(*) FROM pg_tables WHERE schemaname = 'data_archive'"
+    ).fetchone()
+    assert kept == (3,)
+
+
+def test_a_table_can_take_the_old_name_of_a_renamed_one(runtime: Runtime, run_id: UUID) -> None:
+    for new in ("first", "second"):
+        apply(runtime, run_id, "create_table", _table_with("notes", "id"))
+        move = {"op": "move", "from": "/properties/notes", "path": f"/properties/{new}"}
+        apply(runtime, run_id, "change_table", move)
+    for name in ("first", "second"):
+        apply(runtime, run_id, "remove_table", {"op": "remove", "path": f"/properties/{name}"})
+
+
+def test_references_with_names_that_run_together_get_indexes_of_their_own(
+    runtime: Runtime, run_id: UUID
+) -> None:
+    apply(runtime, run_id, "create_table", CURRENCIES_TABLE)
+    for table, column in (("a_b", "c"), ("a", "b_c")):
+        operation = _table_with(table, "id", column)
+        reference = {"table": "currencies", "column": "code"}
+        operation["value"]["items"]["properties"][column]["x-references"] = reference
+        apply(runtime, run_id, "create_table", operation)
+
+
 # --- Locks ---------------------------------------------------------------------------------
 
 
-@pytest.fixture
-def held(runtime: Runtime) -> Iterator[list[SAConnection]]:
-    """Connections that hold their locks until the test ends."""
-    connections: list[SAConnection] = []
-    yield connections
-    for connection in connections:
-        connection.rollback()
-        connection.close()
-
-
-def _hold(runtime: Runtime, held: list[SAConnection], lock: Lock) -> None:
-    connection = runtime.database.engine.connect()
-    connection.begin()
-    lock(connection)
-    held.append(connection)
-
-
 def _can_take(runtime: Runtime, lock: Lock) -> bool:
-    with runtime.database.engine.connect() as connection, connection.begin():
-        connection.execute(text("SET LOCAL lock_timeout = '100ms'"))
+    with unit_of_work(runtime) as work:
+        work.connection.execute(text("SET LOCAL lock_timeout = '100ms'"))
         try:
-            lock(connection)
+            with work.connection.begin_nested():
+                lock(work)
         except OperationalError as e:
             if isinstance(e.orig, LockNotAvailable):
                 return False
@@ -413,28 +448,31 @@ def _can_take(runtime: Runtime, lock: Lock) -> bool:
     return True
 
 
-def test_a_row_write_waits_for_a_structure_change(
-    runtime: Runtime, held: list[SAConnection]
-) -> None:
-    _hold(runtime, held, lock_structure)
+def test_a_row_write_waits_for_a_structure_change(runtime: Runtime) -> None:
+    with unit_of_work(runtime) as holder:
+        lock_structure(holder)
 
-    assert _can_take(runtime, lock_rows) is False
+        assert _can_take(runtime, lock_rows) is False
 
 
-def test_a_row_write_does_not_wait_for_another_row_write(
-    runtime: Runtime, held: list[SAConnection]
-) -> None:
-    _hold(runtime, held, lock_rows)
+def test_a_row_write_does_not_wait_for_another_row_write(runtime: Runtime) -> None:
+    with unit_of_work(runtime) as holder:
+        lock_rows(holder)
 
-    assert _can_take(runtime, lock_rows) is True
-    assert _can_take(runtime, lock_structure) is False
+        assert _can_take(runtime, lock_rows) is True
+        assert _can_take(runtime, lock_structure) is False
+
+
+def test_nothing_can_be_stamped_before_the_data_store_is_locked(runtime: Runtime) -> None:
+    with unit_of_work(runtime) as work, pytest.raises(RuntimeError, match="must be locked"):
+        _ = work.changed_at
 
 
 def test_a_table_lock_held_briefly_elsewhere_is_waited_out(
     runtime: Runtime, run_id: UUID, connect_as: ConnectAs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(crud.structure, "DDL_LOCK_TIMEOUT_MS", 100)
-    monkeypatch.setattr(crud.structure, "DDL_RETRY_BACKOFF_SECONDS", 0.2)
+    monkeypatch.setattr(crud.locks, "LOCK_TIMEOUT_MS", 100)
+    monkeypatch.setattr(crud.locks, "LOCK_RETRY_BACKOFF_SECONDS", 0.2)
     apply(runtime, run_id, "create_table", CURRENCIES_TABLE)
     blocker = connect_as("fumbo_agent")
     blocker.autocommit = False
@@ -452,8 +490,8 @@ def test_a_table_lock_held_briefly_elsewhere_is_waited_out(
 def test_a_table_lock_held_too_long_fails_in_plain_words(
     runtime: Runtime, run_id: UUID, connect_as: ConnectAs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(crud.structure, "DDL_LOCK_TIMEOUT_MS", 50)
-    monkeypatch.setattr(crud.structure, "DDL_RETRY_BACKOFF_SECONDS", 0.01)
+    monkeypatch.setattr(crud.locks, "LOCK_TIMEOUT_MS", 50)
+    monkeypatch.setattr(crud.locks, "LOCK_RETRY_BACKOFF_SECONDS", 0.01)
     apply(runtime, run_id, "create_table", CURRENCIES_TABLE)
     blocker = connect_as("fumbo_agent")
     blocker.autocommit = False

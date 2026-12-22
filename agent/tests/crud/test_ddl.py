@@ -117,8 +117,9 @@ def test_create_table_adds_the_data_columns_key_and_system_columns() -> None:
     assert '"currency" TEXT NOT NULL' in ddl
     assert '"day" DATE NOT NULL' in ddl
     assert '"rate" NUMERIC(12,4)' in ddl
-    assert 'CONSTRAINT "fx_pkey" PRIMARY KEY ("currency", "day")' in ddl
-    assert '"_row_id" BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE' in ddl
+    assert 'CONSTRAINT "fx.pkey" PRIMARY KEY ("currency", "day")' in ddl
+    assert '"_row_id" BIGINT GENERATED ALWAYS AS IDENTITY' in ddl
+    assert 'CONSTRAINT "fx._row_id.key" UNIQUE ("_row_id")' in ddl
     assert '"_run_id" UUID NOT NULL REFERENCES "management"."runs" ("id")' in ddl
     assert '"_source_section" INTEGER' in ddl
     assert '"_inserted_at" TIMESTAMPTZ NOT NULL DEFAULT now()' in ddl
@@ -127,12 +128,12 @@ def test_create_table_adds_the_data_columns_key_and_system_columns() -> None:
 def test_create_table_indexes_the_run_and_each_reference() -> None:
     ddl = _sql(_create_fx().statements)
 
-    assert 'CREATE INDEX "fx__run_id_idx" ON "data"."fx" ("_run_id")' in ddl
+    assert 'CREATE INDEX "fx._run_id.idx" ON "data"."fx" ("_run_id")' in ddl
     assert (
-        'CONSTRAINT "fx_currency_fkey" FOREIGN KEY ("currency") '
+        'CONSTRAINT "fx.currency.fkey" FOREIGN KEY ("currency") '
         'REFERENCES "data"."currencies" ("code")'
     ) in ddl
-    assert 'CREATE INDEX "fx_currency_idx" ON "data"."fx" ("currency")' in ddl
+    assert 'CREATE INDEX "fx.currency.idx" ON "data"."fx" ("currency")' in ddl
 
 
 def test_create_table_writes_descriptions_as_comments() -> None:
@@ -211,8 +212,8 @@ def test_renaming_a_table_renames_its_key_and_indexes_and_can_be_undone() -> Non
 
     ddl = _sql(plan.statements)
     assert 'ALTER TABLE "data"."rates" RENAME TO "fx"' in ddl
-    assert 'ALTER TABLE "data"."fx" RENAME CONSTRAINT "rates_pkey" TO "fx_pkey"' in ddl
-    assert 'ALTER INDEX "data"."rates__run_id_idx" RENAME TO "fx__run_id_idx"' in ddl
+    assert 'ALTER TABLE "data"."fx" RENAME CONSTRAINT "rates.pkey" TO "fx.pkey"' in ddl
+    assert 'ALTER INDEX "data"."rates._run_id.idx" RENAME TO "fx._run_id.idx"' in ddl
     assert 'ALTER TABLE "data"."fx" RENAME TO "rates"' in _sql(plan.inverse)
     assert "fx" in plan.after
     assert "rates" not in plan.after
@@ -232,14 +233,13 @@ def test_renaming_to_a_name_in_use_is_refused() -> None:
 def test_removing_a_table_moves_it_to_the_archive_and_can_be_undone() -> None:
     plan = _plan("remove_table", {"op": "remove", "path": "/properties/rates"})
 
-    assert _sql(plan.statements) == (
-        f'ALTER TABLE "data"."rates" RENAME TO "{ARCHIVE}"\n'
-        f'ALTER TABLE "data"."{ARCHIVE}" SET SCHEMA "data_archive"'
-    )
-    assert _sql(plan.inverse) == (
-        f'ALTER TABLE "data_archive"."{ARCHIVE}" SET SCHEMA "data"\n'
-        f'ALTER TABLE "data"."{ARCHIVE}" RENAME TO "rates"'
-    )
+    ddl, inverse = _sql(plan.statements), _sql(plan.inverse)
+    assert f'ALTER TABLE "data"."rates" RENAME TO "{ARCHIVE}"' in ddl
+    assert f'ALTER INDEX "data"."rates._run_id.idx" RENAME TO "{ARCHIVE}._run_id.idx"' in ddl
+    assert ddl.endswith(f'ALTER TABLE "data"."{ARCHIVE}" SET SCHEMA "data_archive"')
+    assert inverse.startswith(f'ALTER TABLE "data_archive"."{ARCHIVE}" SET SCHEMA "data"')
+    assert f'ALTER TABLE "data"."{ARCHIVE}" RENAME TO "rates"' in inverse
+    assert f'ALTER INDEX "data"."{ARCHIVE}._run_id.idx" RENAME TO "rates._run_id.idx"' in inverse
     assert plan.archive_ref == f"data_archive.{ARCHIVE}"
     assert "rates" not in plan.after
 
@@ -299,9 +299,9 @@ def test_adding_a_key_column_rebuilds_the_primary_key() -> None:
     )
 
     ddl = _sql(plan.statements)
-    assert 'ALTER TABLE "data"."rates" DROP CONSTRAINT "rates_pkey"' in ddl
-    assert 'ADD CONSTRAINT "rates_pkey" PRIMARY KEY ("currency", "day")' in ddl
-    assert 'ADD CONSTRAINT "rates_pkey" PRIMARY KEY ("currency")' in _sql(plan.inverse)
+    assert 'ALTER TABLE "data"."rates" DROP CONSTRAINT "rates.pkey"' in ddl
+    assert 'ADD CONSTRAINT "rates.pkey" PRIMARY KEY ("currency", "day")' in ddl
+    assert 'ADD CONSTRAINT "rates.pkey" PRIMARY KEY ("currency")' in _sql(plan.inverse)
 
 
 # --- change_column -------------------------------------------------------------------------
@@ -388,11 +388,11 @@ def test_adding_a_reference_adds_a_foreign_key_and_index() -> None:
     )
 
     ddl = _sql(plan.statements)
-    assert 'ADD CONSTRAINT "rates_currency_fkey" FOREIGN KEY ("currency")' in ddl
-    assert 'CREATE INDEX "rates_currency_idx"' in ddl
+    assert 'ADD CONSTRAINT "rates.currency.fkey" FOREIGN KEY ("currency")' in ddl
+    assert 'CREATE INDEX "rates.currency.idx"' in ddl
     inverse = _sql(plan.inverse)
-    assert 'DROP CONSTRAINT "rates_currency_fkey"' in inverse
-    assert 'DROP INDEX "data"."rates_currency_idx"' in inverse
+    assert 'DROP CONSTRAINT "rates.currency.fkey"' in inverse
+    assert 'DROP INDEX "data"."rates.currency.idx"' in inverse
 
 
 def test_the_last_key_column_cannot_stop_being_part_of_the_key() -> None:
@@ -540,7 +540,7 @@ def test_adding_a_column_with_a_reference_adds_its_foreign_key() -> None:
         },
     )
 
-    assert 'ADD CONSTRAINT "rates_base_fkey" FOREIGN KEY ("base")' in _sql(plan.statements)
+    assert 'ADD CONSTRAINT "rates.base.fkey" FOREIGN KEY ("base")' in _sql(plan.statements)
 
 
 def test_a_referenced_key_cannot_change_type() -> None:
@@ -571,8 +571,8 @@ def test_dropping_a_reference_drops_its_foreign_key_and_can_be_undone() -> None:
         WITH_FX,
     )
 
-    assert 'DROP CONSTRAINT "fx_currency_fkey"' in _sql(plan.statements)
-    assert 'ADD CONSTRAINT "fx_currency_fkey"' in _sql(plan.inverse)
+    assert 'DROP CONSTRAINT "fx.currency.fkey"' in _sql(plan.statements)
+    assert 'ADD CONSTRAINT "fx.currency.fkey"' in _sql(plan.inverse)
 
 
 def test_taking_a_column_out_of_the_key_rebuilds_the_key_both_ways() -> None:
@@ -604,8 +604,8 @@ def test_renaming_a_table_renames_its_foreign_keys_and_follows_references() -> N
         WITH_FX,
     )
     ddl = _sql(fx_plan.statements)
-    assert 'RENAME CONSTRAINT "fx_currency_fkey" TO "rates2_currency_fkey"' in ddl
-    assert 'ALTER INDEX "data"."fx_currency_idx" RENAME TO "rates2_currency_idx"' in ddl
+    assert 'RENAME CONSTRAINT "fx.currency.fkey" TO "rates2.currency.fkey"' in ddl
+    assert 'ALTER INDEX "data"."fx.currency.idx" RENAME TO "rates2.currency.idx"' in ddl
 
 
 def test_renaming_a_referenced_column_follows_the_reference() -> None:
@@ -633,7 +633,7 @@ def test_renaming_a_column_with_a_reference_renames_its_foreign_key() -> None:
         WITH_FX,
     )
 
-    assert 'RENAME CONSTRAINT "fx_currency_fkey" TO "fx_code_fkey"' in _sql(plan.statements)
+    assert 'RENAME CONSTRAINT "fx.currency.fkey" TO "fx.code.fkey"' in _sql(plan.statements)
 
 
 def test_renaming_a_column_onto_another_is_refused() -> None:
@@ -659,7 +659,7 @@ def test_removing_one_key_column_keeps_the_rest_of_the_key_and_can_be_undone() -
     assert 'PRIMARY KEY ("day")' in _sql(plan.statements)
     inverse = _sql(plan.inverse)
     assert 'PRIMARY KEY ("day", "currency")' in inverse
-    assert 'ADD CONSTRAINT "fx_currency_fkey"' in inverse
+    assert 'ADD CONSTRAINT "fx.currency.fkey"' in inverse
 
 
 def test_removing_a_required_column_restores_not_null_when_undone() -> None:

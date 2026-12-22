@@ -52,7 +52,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.exc import DataError, IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError, OperationalError
 from sqlalchemy.types import TypeEngine
 
 from crud.events import append_event
@@ -72,6 +72,7 @@ QUERY_TIMEOUT_MS = 30_000  # a model's query mustn't hold the reader for long
 # The scale in NUMERIC(p,s) or NUMERIC(p); plain NUMERIC stores every digit.
 _NUMERIC_SCALE_RE = re.compile(r"^NUMERIC\s*\(\s*\d+\s*(?:,\s*(\d+)\s*)?\)$")
 # PostgreSQL rounds NUMERIC halves away from zero; a column holds up to 1,000 digits.
+MAX_NUMBER_EXPONENT = 300  # what a double can hold; no real figure comes near
 _ROUNDING = Context(prec=2_000, rounding=ROUND_HALF_UP)
 
 type FilterOp = Literal["=", "!=", "<", "<=", ">", ">=", "LIKE", "ILIKE"]
@@ -253,7 +254,7 @@ def _number(family: str, value: Any) -> Any:
     if isinstance(value, bool) or not isinstance(value, int | float | str):
         raise TypeError(value)
     number = Decimal(str(value))
-    if not number.is_finite():
+    if not number.is_finite() or (number and abs(number.adjusted()) > MAX_NUMBER_EXPONENT):
         raise ValueError(value)
     if family in ("REAL", "DOUBLE PRECISION"):
         return float(number)
@@ -376,20 +377,20 @@ def insert_rows(
             has the wrong type, a required value is missing, or a reference points
             at no stored row.
     """
+    lock_rows(work)
     schema_table = _live_table(work, table)
     source = _section(section, sections)
     prepared = [_prepare_row(schema_table, row, index) for index, row in enumerate(rows, 1)]
-    lock_rows(work.connection)
     target = _sa_table(schema_table)
     key = schema_table.primary_key
+    # In key order, so two runs storing the same rows wait for each other in turn.
+    ordered = sorted(prepared, key=lambda row: tuple(row[k] for k in key))
     inserted: set[tuple[Any, ...]] = set()
     per_batch = max(1, min(MAX_ROWS_PER_INSERT, MAX_BIND_PARAMETERS // (len(target.c) or 1)))
+    stamp = {"_run_id": run_id, "_source_section": section, "_inserted_at": work.changed_at}
     try:
-        for start in range(0, len(prepared), per_batch):
-            batch = [
-                row | {"_run_id": run_id, "_source_section": section}
-                for row in prepared[start : start + per_batch]
-            ]
+        for start in range(0, len(ordered), per_batch):
+            batch = [row | stamp for row in ordered[start : start + per_batch]]
             statement = (
                 pg_insert(target)
                 .values(batch)
@@ -535,17 +536,27 @@ def search_rows(work: Work, table: str, filters: list[RowFilter], *, limit: int)
 
     Raises:
         RowError: If the table or a filter's column doesn't exist, or a value has the
-            wrong type for its column.
+            wrong type for its column, or the search takes too long.
     """
+    lock_rows(work)
     schema_table = _live_table(work, table)
     target = _sa_table(schema_table)
     columns = [target.c[c.name] for c in schema_table.columns]
-    rows = work.connection.execute(
+    query = (
         select(*columns)
         .where(_where(schema_table, target, filters))
         .order_by(*(target.c[k] for k in schema_table.primary_key))
         .limit(limit + 1)
-    ).mappings()
+    )
+    work.connection.execute(
+        select(func.set_config("statement_timeout", f"{QUERY_TIMEOUT_MS}ms", True))
+    )
+    try:
+        rows = work.connection.execute(query).mappings().all()
+    except OperationalError as e:
+        if isinstance(e.orig, psycopg.errors.QueryCanceled):
+            raise RowError("The search took too long. Narrow the filters.") from e
+        raise
     found = [{k: jsonable(v) for k, v in row.items()} for row in rows]
     return RowsResult(
         rows=found[:limit],
@@ -577,11 +588,12 @@ def query_data(work: Work, reader: Engine, query: str, *, limit: int) -> RowsRes
     with reader.connect() as connection:
         driver: Any = connection.connection.driver_connection
         try:
-            with driver.cursor() as cursor:
-                cursor.execute("SET TRANSACTION READ ONLY")
-                cursor.execute(
-                    "SELECT set_config('statement_timeout', %s, true)", [f"{QUERY_TIMEOUT_MS}ms"]
-                )
+            driver.execute("SET TRANSACTION READ ONLY")
+            driver.execute(
+                "SELECT set_config('statement_timeout', %s, true)", [f"{QUERY_TIMEOUT_MS}ms"]
+            )
+            # A cursor on the server, so only the rows that are returned leave it.
+            with driver.cursor(name="query") as cursor:
                 cursor.execute(checked.sql)
                 names = [d.name for d in cursor.description or []]
                 fetched = cursor.fetchmany(limit + 1)
@@ -634,6 +646,7 @@ def preview_update(
         RowError: If there's no filter, a column is unknown, a key or system
             column, a value has the wrong type, or more than 10,000 rows match.
     """
+    lock_rows(work)
     schema_table = _live_table(work, table)
     source = _section(section, sections)
     if not values:
@@ -697,6 +710,7 @@ def preview_delete(
     Raises:
         RowError: If there's no filter, a column is unknown, or more than 10,000 rows match.
     """
+    lock_rows(work)
     schema_table = _live_table(work, table)
     source = _section(section, sections)
     rows = _matching_rows(work, schema_table, filters, "delete")
@@ -737,12 +751,14 @@ def _frozen_rows(
     work: Work, table: TableSchema, target: Table, preview: RowsPreview
 ) -> dict[int, dict[str, Any]]:
     """Lock the rows a preview froze, and refuse if any is gone or has changed."""
-    lock_rows(work.connection)
     ids = [t["row_id"] for t in preview.target_rows]
     rows = {
         row["_row_id"]: dict(row)
         for row in work.connection.execute(
-            select(target).where(target.c["_row_id"].in_(ids)).with_for_update()
+            select(target)
+            .where(target.c["_row_id"].in_(ids))
+            .order_by(target.c["_row_id"])
+            .with_for_update()
         ).mappings()
     }
     for frozen in preview.target_rows:
@@ -767,6 +783,7 @@ def apply_update(
         RowError: If a frozen row is gone or has changed since the preview, or
             PostgreSQL refuses the change.
     """
+    lock_rows(work)
     schema_table = _live_table(work, preview.table)
     target = _sa_table(schema_table)
     rows = _frozen_rows(work, schema_table, target, preview)
@@ -814,6 +831,7 @@ def apply_delete(
         RowError: If a frozen row is gone or has changed since the preview, or
             PostgreSQL refuses the change.
     """
+    lock_rows(work)
     schema_table = _live_table(work, preview.table)
     target = _sa_table(schema_table)
     rows = _frozen_rows(work, schema_table, target, preview)
@@ -863,6 +881,7 @@ def _journal(
                 "source_section": preview.section,
                 "before": before,
                 "after": after,
+                "changed_at": work.changed_at,
             }
             for before, after, row_id in changes
         ],

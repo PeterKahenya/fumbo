@@ -10,6 +10,7 @@ import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Protocol
 
 import redis
@@ -107,6 +108,23 @@ class Work:
     _publisher: Publisher
     _sender: Sender
     _actions: list[Callable[[], None]] = field(default_factory=list)
+    locked_at: datetime | None = None
+    """When the transaction got the data store lock; set by `crud.locks`."""
+
+    @property
+    def changed_at(self) -> datetime:
+        """The one time stamped on everything this transaction changes in the data store.
+
+        PostgreSQL's `now()` is when a transaction began, which can be before a change
+        that it then waited for. A rollback relies on times being in the order in which
+        changes were made, so this is a time at which the lock was already held.
+
+        Raises:
+            RuntimeError: If the transaction hasn't locked the data store.
+        """
+        if self.locked_at is None:
+            raise RuntimeError("The data store must be locked before it is changed.")
+        return self.locked_at
 
     def publish(self, channel: str, message: str) -> None:
         """Publish `message` on `channel` once the transaction commits."""

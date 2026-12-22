@@ -12,7 +12,9 @@ import pytest
 import time_machine
 
 from runtime import Runtime
+from tasks.runs import execute_run
 from tasks.watch import last_scan_key, scan_watched
+from tests.agent_helpers import playing, run_row, turn
 from tests.conftest import Connection
 from tests.doubles import RecordingSender
 from tests.factories import insert_task, insert_user, update_settings
@@ -317,3 +319,64 @@ def test_a_symlink_pointing_out_of_the_files_root_is_ignored(
     _settle(watching, clock)
 
     assert _files(postgresql) == []
+
+
+# --- Files that can't be read, or don't stay -------------------------------------------------
+
+
+def test_a_file_that_cannot_be_read_does_not_hold_up_the_others(
+    watching: Runtime,
+    clock: time_machine.Traveller,
+    files_root: Path,
+    postgresql: Connection,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    locked = _drop(files_root, "a.csv")
+    locked.chmod(0)
+    _drop(files_root, "b.csv")
+
+    _settle(watching, clock)
+
+    assert [row[0] for row in _files(postgresql)] == ["watched/b.csv"]
+    assert "watched/a.csv" in caplog.text
+    locked.chmod(0o644)
+    _settle(watching, clock)
+    assert [row[0] for row in _files(postgresql)] == ["watched/a.csv", "watched/b.csv"]
+
+
+def test_a_run_reads_the_file_that_started_it_even_if_it_was_replaced_since(
+    watching: Runtime, clock: time_machine.Traveller, files_root: Path, postgresql: Connection
+) -> None:
+    task_id = _watch_task(postgresql, "*.csv")
+    for content in (b"Day,KES\n14,129.33\n", b"Day,KES\n15,129.41\n"):
+        _drop(files_root, "rates.csv", content)
+        _settle(watching, clock)
+    (files_root / "watched" / "rates.csv").unlink()
+
+    runs = postgresql.execute(
+        "SELECT id FROM management.runs WHERE task_id = %s ORDER BY number", [task_id]
+    ).fetchall()
+    for (run_id,) in runs:
+        postgresql.execute(
+            "UPDATE management.runs SET dispatched_at = now() WHERE id = %s", [run_id]
+        )
+        postgresql.commit()
+        execute_run(playing(watching, turn(says="Done.")), run_id)
+        assert run_row(postgresql, run_id)["status"] == "completed"
+
+    read = postgresql.execute(
+        "SELECT f.sha256 = s.sha256 FROM management.runs r "
+        "JOIN management.files f ON f.id = r.trigger_file_id "
+        "JOIN management.sources s ON s.id = r.source_id"
+    ).fetchall()
+    assert read == [(True,), (True,)]
+
+
+def test_a_file_no_task_handles_is_not_copied(
+    watching: Runtime, clock: time_machine.Traveller, files_root: Path
+) -> None:
+    _drop(files_root, "notes.txt")
+
+    _settle(watching, clock)
+
+    assert not (files_root / "snapshots").exists()

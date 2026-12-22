@@ -16,7 +16,7 @@ from uuid import UUID
 
 from psycopg import sql
 from psycopg.types.json import Jsonb
-from sqlalchemy import or_, select
+from sqlalchemy import BigInteger, func, or_, select
 
 from crud.ddl import ARCHIVE, DATA
 from runtime import Work
@@ -778,6 +778,9 @@ class _Planner:
     def _block_structure(self) -> None:
         """Block structure changes that something staying was built on."""
         staying = self._staying_structure()
+        rows: dict[UUID, list[tuple[RowChange, _Blockers]]] = defaultdict(list)
+        for row_change, blockers in self._staying_rows():
+            rows[row_change.table_id].append((row_change, blockers))
         for change in self.own:
             for later, blockers in staying:
                 if later.id > change.id and self._builds_on(later, change):
@@ -785,7 +788,7 @@ class _Planner:
             for row_id, run in self.stores.get(change, []):
                 row = (change.table_id, row_id)
                 self._block(change, self._why_it_is_stored(row, run, change))
-            for later_row, blockers in self._staying_rows():
+            for later_row, blockers in rows[change.table_id]:
                 if self._needs_structure(later_row, change):
                     self._block(change, dict.fromkeys(blockers, _NEEDS_STRUCTURE))
             self._block_taken_name(change, staying)
@@ -967,16 +970,22 @@ class _Planner:
             if any(not self._blockers((table_id, row)) for row in rows)
         }
         skipped: dict[tuple[str, UUID], int] = defaultdict(int)
-        for row in self.work.connection.execute(
-            select(operations.c.run_id, operations.c.result, operations.c.applied_at).where(
-                operations.c.run_id != self.run_id,
-                operations.c.status == "applied",
-                operations.c.kind.in_(("insert_row", "insert_rows")),
-            )
-        ):
-            table_id, count = row.result["table_id"], row.result["already_stored"]
-            if count and table_id in first and row.applied_at > first[table_id]:
-                skipped[titles[UUID(table_id)], row.run_id] += count
+        in_table = operations.c.result["table_id"].astext
+        count = operations.c.result["already_stored"].astext.cast(BigInteger)
+        for table_id, since in first.items():
+            for row in self.work.connection.execute(
+                select(operations.c.run_id, func.sum(count).label("already_stored"))
+                .where(
+                    operations.c.kind.in_(("insert_row", "insert_rows")),
+                    in_table == table_id,
+                    operations.c.applied_at > since,
+                    operations.c.run_id != self.run_id,
+                    operations.c.status == "applied",
+                )
+                .group_by(operations.c.run_id)
+                .having(func.sum(count) > 0)
+            ):
+                skipped[titles[UUID(table_id)], row.run_id] += int(row.already_stored)
         names = self._run_names({run for _, run in skipped})
         return [
             {"run_id": str(run), "run": names[run], "table": table, "already_stored": count}

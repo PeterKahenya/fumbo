@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from crud.notifications import notify_admins
-from mail import SmtpMailer
+from mail import Email, SmtpMailer
 from runtime import Runtime, unit_of_work
 from tasks.notify import email, email_notifications
 from tests.conftest import TEST_ENVIRONMENT, Connection
@@ -89,6 +89,20 @@ def test_an_smtp_failure_raises_and_leaves_the_notification_unemailed(
     assert _emailed(postgresql) == [False]
 
 
+def test_a_refused_address_does_not_keep_the_others_from_their_email(
+    postgresql: Connection, runtime: Runtime, mailer: RecordingMailer
+) -> None:
+    for name in ("ada", "ben", "cat"):
+        insert_user(postgresql, f"{name}@example.com", "admin")
+    ids = _notify(runtime)
+    mailer.refuses = {"ada@example.com"}
+
+    with pytest.raises(OSError, match="No such user"):  # so the task tries it again later
+        email_notifications(runtime, ids)
+
+    assert sorted(message.to for message in mailer.sent) == ["ben@example.com", "cat@example.com"]
+
+
 def test_the_email_task_retries_smtp_failures_with_backoff() -> None:
     assert email.max_retries is not None
     assert email.max_retries >= 3
@@ -97,18 +111,32 @@ def test_the_email_task_retries_smtp_failures_with_backoff() -> None:
     assert OSError in getattr(email, "autoretry_for")  # noqa: B009
 
 
+def _delivered(text: str) -> dict[str, object]:
+    """Wait for the message with `text` in its subject to reach Mailpit."""
+    deadline = time.monotonic() + MAILPIT_DEADLINE_SECONDS
+    found: list[dict[str, object]] = []
+    while not found and time.monotonic() < deadline:
+        response = httpx.get(f"{MAILPIT_API}/search", params={"query": f'subject:"{text}"'})
+        found = response.json()["messages"]
+    assert found
+    return found[0]
+
+
 def test_the_smtp_mailer_delivers_to_a_real_mail_server(runtime: Runtime) -> None:
     subject = f"Fumbo test {time.time_ns()}"
     mailer = SmtpMailer(runtime.settings)
 
-    from mail import Email
-
     mailer.send(Email(to="ada@example.com", subject=subject, body="Hello."))
 
-    deadline = time.monotonic() + MAILPIT_DEADLINE_SECONDS
-    found: list[dict[str, object]] = []
-    while not found and time.monotonic() < deadline:
-        response = httpx.get(f"{MAILPIT_API}/search", params={"query": f'subject:"{subject}"'})
-        found = response.json()["messages"]
-    assert found
-    assert found[0]["From"] == {"Name": "", "Address": TEST_ENVIRONMENT["EMAIL_FROM"]}
+    assert _delivered(subject)["From"] == {"Name": "", "Address": TEST_ENVIRONMENT["EMAIL_FROM"]}
+
+
+def test_a_line_break_in_a_subject_does_not_stop_the_email(runtime: Runtime) -> None:
+    """A file's name can hold one, and is part of some subjects."""
+    unique = time.time_ns()
+
+    SmtpMailer(runtime.settings).send(
+        Email(to="ada@example.com", subject=f"No task handles {unique}\nb.csv", body="Hello.")
+    )
+
+    assert _delivered(str(unique))["Subject"] == f"No task handles {unique} b.csv"

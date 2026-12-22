@@ -36,11 +36,15 @@ class RecordingMailer:
 
     sent: list[Email] = field(default_factory=list)
     fail: bool = False
+    refuses: set[str] = field(default_factory=set)
+    """Addresses the mail server doesn't accept."""
 
     def send(self, email: Email) -> None:
         """Record `email`, or raise an SMTP error if `fail` is set."""
         if self.fail:
             raise smtplib.SMTPServerDisconnected("The test mail server hung up.")
+        if email.to in self.refuses:
+            raise smtplib.SMTPRecipientsRefused({email.to: (550, b"No such user")})
         self.sent.append(email)
 
 

@@ -7,8 +7,6 @@ the timeout makes the whole transaction retry with backoff, so a structure chang
 never queues readers behind it for long.
 """
 
-import logging
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, cast
@@ -17,22 +15,16 @@ from uuid import UUID, uuid4
 import jsonpatch
 import psycopg
 from psycopg import sql
-from psycopg.errors import LockNotAvailable
-from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError
 
-from crud.ddl import PlannedChange, StructureError, object_name, plan_change
+from crud.ddl import PlannedChange, StructureError, plan_change
 from crud.journal import SchemaChangeEntry, record_schema_change
-from crud.locks import lock_structure
+from crud.locks import lock_structure, retry_when_busy
 from crud.schema_description import load_schema, render_json_schema, render_table, save_table
 from runtime import Runtime, Work, unit_of_work
 from schema.operations import AddColumn, Operation
 
-logger = logging.getLogger(__name__)
-
-DDL_LOCK_TIMEOUT_MS = 5000  # never stall dashboards for long behind a waiting ALTER
-DDL_LOCK_ATTEMPTS = 4
-DDL_RETRY_BACKOFF_SECONDS = 0.5
+ARCHIVED_NAME_CHARS = 50  # of a table's name, so that a unique ending fits in 63
 
 
 @dataclass(frozen=True)
@@ -63,9 +55,9 @@ def change_structure(
         runtime: The worker's runtime.
         run_id: The run making the change; it's journaled and stamped on new tables.
         operation: The validated operation.
-        claim: Called first inside the transaction, to record or claim the `operations`
-            row the change belongs to; it returns the row's id. If it raises, nothing
-            is changed.
+        claim: Called inside the transaction once the data store is locked, to record
+            or claim the `operations` row the change belongs to; it returns the row's
+            id. If it raises, nothing is changed.
         on_applied: Called inside the same transaction once the change is applied,
             for work that must commit or fail with it.
 
@@ -76,27 +68,21 @@ def change_structure(
         StructureError: If the change conflicts with the live schema, PostgreSQL
             refuses it, or the tables stay locked past every retry.
     """
-    for attempt in range(DDL_LOCK_ATTEMPTS):
-        try:
-            with unit_of_work(runtime) as work:
-                operation_id = claim(work) if claim is not None else None
-                result = _apply(work, run_id, operation, operation_id)
-                if on_applied is not None:
-                    on_applied(work, result)
-        except (DBAPIError, psycopg.Error) as e:
-            original = e.orig if isinstance(e, DBAPIError) else e
-            if not isinstance(original, LockNotAvailable):
-                raise _refused(original) from e
-            if attempt == DDL_LOCK_ATTEMPTS - 1:
-                raise StructureError(
-                    "The data store is busy: another query held the table too long. "
-                    "Try the change again shortly."
-                ) from e
-            logger.info("A table lock is held elsewhere; retrying the structure change")
-            time.sleep(DDL_RETRY_BACKOFF_SECONDS * 2**attempt)
-        else:
-            return result
-    raise AssertionError("unreachable")  # pragma: no cover
+
+    def _change() -> StructureResult:
+        with unit_of_work(runtime) as work:
+            lock_structure(work, timeout=True)
+            operation_id = claim(work) if claim is not None else None
+            result = _apply(work, run_id, operation, operation_id)
+            if on_applied is not None:
+                on_applied(work, result)
+        return result
+
+    busy = "The data store is busy: another query held the table too long. "
+    try:
+        return retry_when_busy(_change, busy=StructureError(f"{busy}Try the change again shortly."))
+    except (DBAPIError, psycopg.Error) as e:
+        raise _refused(e.orig if isinstance(e, DBAPIError) else e) from e
 
 
 def _refused(original: BaseException | None) -> StructureError:
@@ -112,12 +98,8 @@ def _apply(
     work: Work, run_id: UUID, operation: Operation, operation_id: UUID | None
 ) -> StructureResult:
     connection = work.connection
-    connection.execute(
-        select(func.set_config("lock_timeout", f"{int(DDL_LOCK_TIMEOUT_MS)}ms", True))
-    )
-    lock_structure(connection)
     before = load_schema(connection, work.tables)
-    archive_name = object_name(operation.table, uuid4().hex[:12])
+    archive_name = f"{operation.table[:ARCHIVED_NAME_CHARS]}_{uuid4().hex[:12]}"
     planned = plan_change(before, operation, archive_name=archive_name)
     cursor = cast("psycopg.Connection[Any]", connection.connection.driver_connection).cursor()
     if isinstance(operation, AddColumn):

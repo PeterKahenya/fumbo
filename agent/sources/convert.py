@@ -18,9 +18,10 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 import pypdfium2  # type: ignore[import-untyped]  # the library ships no stubs
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from sources import SourceError
+from utils import storable
 
 if TYPE_CHECKING:
     from docling.document_converter import DocumentConverter as DoclingConverter
@@ -68,6 +69,11 @@ class Section(BaseModel):
     """The pages it covers; empty for sources without pages."""
     content: str
     """Its Markdown."""
+
+    @field_validator("title", "content")
+    @classmethod
+    def _storable(cls, value: str) -> str:
+        return storable(value)
 
 
 class Converter(Protocol):

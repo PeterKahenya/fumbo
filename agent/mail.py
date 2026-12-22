@@ -48,7 +48,7 @@ class SmtpMailer:
         message = EmailMessage()
         message["From"] = settings.email_from
         message["To"] = email.to
-        message["Subject"] = email.subject
+        message["Subject"] = " ".join(email.subject.split())  # a header is one line
         message.set_content(email.body)
         with smtplib.SMTP(
             settings.smtp_host, settings.smtp_port, timeout=SMTP_TIMEOUT_SECONDS

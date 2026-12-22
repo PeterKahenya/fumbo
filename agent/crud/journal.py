@@ -41,6 +41,7 @@ def record_schema_change(work: Work, entry: SchemaChangeEntry) -> int:
             ddl=entry.ddl,
             inverse_ddl=entry.inverse_ddl,
             archive_ref=entry.archive_ref,
+            applied_at=work.changed_at,
         )
         .returning(changes.c.id)
     )
