@@ -9,6 +9,7 @@ from typing import Literal
 from uuid import UUID
 
 from celery import shared_task
+from celery.exceptions import SoftTimeLimitExceeded
 from pydantic import JsonValue
 from sqlalchemy import and_, exists, func, or_, select, update
 
@@ -20,11 +21,18 @@ from crud.operations import drop_unfinished_operations
 from crud.runs import ACTIVE_STATUSES
 from crud.summary import build_summary
 from graph.agent import run_agent
-from graph.context import RunFailedError
+from graph.context import (
+    RunCancelledError,
+    RunFailedError,
+    RunTakenOverError,
+    WorkerStoppingError,
+    check_may_continue,
+)
 from logs import bind_run
-from runtime import Runtime, unit_of_work, worker_runtime
+from runtime import Runtime, Work, unit_of_work, worker_runtime
 from sources import SourceError
 from sources.load import is_unchanged, load_source
+from tasks.heartbeat import heartbeat
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +94,8 @@ def dispatch(task_id: str) -> None:
 
 # --- Execute -------------------------------------------------------------------------------
 
+RUN_TIME_LIMIT_SECONDS = 2 * 60 * 60  # for one stretch of work; waiting for a decision is free
+
 UNEXPECTED_ERROR = (
     "Fumbo stopped because of an unexpected error. The details are in the worker's log."
 )
@@ -106,7 +116,7 @@ def execute_run(runtime: Runtime, run_id: UUID) -> bool:
     """
     with unit_of_work(runtime) as work:
         runs = work.tables.runs
-        task_id: UUID | None = work.connection.scalar(
+        started = work.connection.execute(
             update(runs)
             .where(
                 runs.c.id == run_id,
@@ -114,17 +124,17 @@ def execute_run(runtime: Runtime, run_id: UUID) -> bool:
                 runs.c.dispatched_at.is_not(None),
             )
             .values(status="running", started_at=func.now(), heartbeat_at=func.now())
-            .returning(runs.c.task_id)
-        )
-        if task_id is None:
+            .returning(runs.c.task_id, runs.c.recoveries)
+        ).one_or_none()
+        if started is None:
             return False
         append_event(work, run_id, "status", {"status": "running"})
-    with bind_run(run_id, task_id):
-        _work_on(runtime, run_id)
+    with bind_run(run_id, started.task_id):
+        _work_on(runtime, run_id, started.recoveries)
     return True
 
 
-@shared_task(name="runs.execute")
+@shared_task(name="runs.execute", soft_time_limit=RUN_TIME_LIMIT_SECONDS)
 def execute(run_id: str) -> None:
     """Celery task: execute a dispatched run."""
     execute_run(worker_runtime(), UUID(run_id))
@@ -146,7 +156,7 @@ def resume_run(runtime: Runtime, run_id: UUID) -> bool:
         still_open = select(approvals.c.id).where(
             approvals.c.run_id == run_id, approvals.c.status == "pending"
         )
-        task_id: UUID | None = work.connection.scalar(
+        resumed = work.connection.execute(
             update(runs)
             .where(
                 runs.c.id == run_id,
@@ -154,9 +164,9 @@ def resume_run(runtime: Runtime, run_id: UUID) -> bool:
                 ~still_open.exists(),
             )
             .values(status="running", heartbeat_at=func.now())
-            .returning(runs.c.task_id)
-        )
-        if task_id is None:
+            .returning(runs.c.task_id, runs.c.recoveries)
+        ).one_or_none()
+        if resumed is None:
             return False
         approval_id = work.connection.scalar(
             select(approvals.c.id)
@@ -167,32 +177,112 @@ def resume_run(runtime: Runtime, run_id: UUID) -> bool:
         if approval_id is not None:
             append_event(work, run_id, "approval", approval_payload(work, approval_id))
         append_event(work, run_id, "status", {"status": "running"})
-    with bind_run(run_id, task_id):
-        _work_on(runtime, run_id)
+    with bind_run(run_id, resumed.task_id):
+        _work_on(runtime, run_id, resumed.recoveries)
     return True
 
 
-@shared_task(name="runs.resume")
+@shared_task(name="runs.resume", soft_time_limit=RUN_TIME_LIMIT_SECONDS)
 def resume(run_id: str) -> None:
     """Celery task: carry on with a run whose approval was closed."""
     resume_run(worker_runtime(), UUID(run_id))
 
 
-def _work_on(runtime: Runtime, run_id: UUID) -> None:
+def recover_run(runtime: Runtime, run_id: UUID) -> bool:
+    """Carry on, from its last step, with a run that another worker left.
+
+    A run is left without a heartbeat when its worker shut down, or when the sweep
+    found that its worker was lost. Taking the run gives it a heartbeat again, so a
+    duplicate message does nothing.
+
+    Args:
+        runtime: The worker's runtime.
+        run_id: The run.
+
+    Returns:
+        Whether this worker took the run.
+    """
+    with unit_of_work(runtime) as work:
+        runs = work.tables.runs
+        taken = work.connection.execute(
+            update(runs)
+            .where(runs.c.id == run_id, runs.c.status == "running", runs.c.heartbeat_at.is_(None))
+            .values(heartbeat_at=func.now())
+            .returning(runs.c.task_id, runs.c.recoveries)
+        ).one_or_none()
+    if taken is None:
+        return False
+    with bind_run(run_id, taken.task_id):
+        _work_on(runtime, run_id, taken.recoveries)
+    return True
+
+
+@shared_task(name="runs.recover", soft_time_limit=RUN_TIME_LIMIT_SECONDS)
+def recover(run_id: str) -> None:
+    """Celery task: carry on with a run that another worker left."""
+    recover_run(worker_runtime(), UUID(run_id))
+
+
+def _work_on(runtime: Runtime, run_id: UUID, attempt: int) -> None:
     """Take a running run to its end, or to where it waits for an approval."""
+
+    def _beat(work: Work) -> None:
+        runs = work.tables.runs
+        work.connection.execute(
+            update(runs)
+            .where(runs.c.id == run_id, runs.c.status == "running", runs.c.recoveries == attempt)
+            .values(heartbeat_at=func.now())
+        )
+
     try:
-        source = load_source(runtime, run_id)
-        unchanged = is_unchanged(runtime, run_id, source)
-        finished = unchanged or run_agent(runtime, run_id, source)
+        with heartbeat(runtime, _beat):
+            unchanged, finished = _process(runtime, run_id, attempt)
+    except RunCancelledError:
+        finish_run(runtime, run_id, "cancelled", attempt=attempt)
+    except RunTakenOverError:
+        logger.warning("The run is no longer this worker's; leaving it")
+    except WorkerStoppingError:
+        _leave_for_another_worker(runtime, run_id, attempt)
     except (SourceError, RunFailedError) as e:
-        finish_run(runtime, run_id, "failed", reason=str(e))
+        finish_run(runtime, run_id, "failed", attempt=attempt, reason=str(e))
+    except SoftTimeLimitExceeded:
+        reason = f"The run reached its {RUN_TIME_LIMIT_SECONDS // 3600}-hour limit"
+        finish_run(
+            runtime, run_id, "failed", attempt=attempt, reason=f"{reason} before it finished."
+        )
     except Exception:
         # Recorded so the run doesn't stay "running", then raised for Celery to log.
-        finish_run(runtime, run_id, "failed", reason=UNEXPECTED_ERROR)
+        finish_run(runtime, run_id, "failed", attempt=attempt, reason=UNEXPECTED_ERROR)
         raise
     else:
         if finished:
-            finish_run(runtime, run_id, "completed", source_unchanged=unchanged)
+            finish_run(runtime, run_id, "completed", attempt=attempt, source_unchanged=unchanged)
+
+
+def _process(runtime: Runtime, run_id: UUID, attempt: int) -> tuple[bool, bool]:
+    """Read the source and run the agent on it.
+
+    Returns:
+        Whether the source was unchanged, and whether the run is finished.
+    """
+    with unit_of_work(runtime) as work:
+        check_may_continue(work, run_id, attempt)
+    source = load_source(runtime, run_id)
+    if is_unchanged(runtime, run_id, source):
+        return True, True
+    return False, run_agent(runtime, run_id, source, attempt=attempt)
+
+
+def _leave_for_another_worker(runtime: Runtime, run_id: UUID, attempt: int) -> None:
+    with unit_of_work(runtime) as work:
+        runs = work.tables.runs
+        work.connection.execute(
+            update(runs)
+            .where(runs.c.id == run_id, runs.c.status == "running", runs.c.recoveries == attempt)
+            .values(heartbeat_at=None)
+        )
+        work.send("runs.recover", str(run_id))
+    logger.info("The worker is stopping; another carries on with the run")
 
 
 def finish_run(
@@ -200,6 +290,7 @@ def finish_run(
     run_id: UUID,
     status: Literal["completed", "failed", "cancelled"],
     *,
+    attempt: int,
     reason: str | None = None,
     source_unchanged: bool = False,
 ) -> bool:
@@ -209,6 +300,8 @@ def finish_run(
         runtime: The worker's runtime.
         run_id: The run.
         status: How it ended.
+        attempt: How many times the run had been recovered when it was last looked at.
+            If it was recovered since, it's another worker's, and nothing happens.
         reason: For a failed run, why, in plain words.
         source_unchanged: Whether it stopped because its source hadn't changed.
 
@@ -219,7 +312,7 @@ def finish_run(
         runs = work.tables.runs
         task_id = work.connection.scalar(
             update(runs)
-            .where(runs.c.id == run_id, runs.c.status == "running")
+            .where(runs.c.id == run_id, runs.c.status == "running", runs.c.recoveries == attempt)
             .values(status=status, error=reason, finished_at=func.now())
             .returning(runs.c.task_id)
         )

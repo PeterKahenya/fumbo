@@ -1,8 +1,12 @@
 """Playing whole runs with a scripted model: turns, runs, and what they left behind."""
 
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 from uuid import UUID, uuid4
+
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.outputs import ChatResult
 
 from graph.model import Script, ScriptedChatModel, ScriptedToolCall, ScriptedTurn
 from runtime import Runtime
@@ -120,4 +124,46 @@ def decide(postgresql: Connection, run_id: UUID, *decisions: tuple[str, str | No
         "WHERE run_id = %s AND status = 'pending'",
         [run_id],
     )
+    postgresql.commit()
+
+
+class ActingModel(ScriptedChatModel):
+    """A scripted model that does something while it answers a given turn."""
+
+    during: dict[int, Callable[[], None]]
+
+    def _generate(self, messages: list[BaseMessage], *args: Any, **kwargs: Any) -> ChatResult:
+        reached = sum(isinstance(message, AIMessage) for message in messages)
+        if reached in self.during:
+            self.during[reached]()
+        return super()._generate(messages, *args, **kwargs)
+
+
+def acting(
+    runtime: Runtime, during: dict[int, Callable[[], None]], *turns: ScriptedTurn
+) -> Runtime:
+    """Like `playing`, calling `during[n]` while the model answers turn n, from 0."""
+    return replace(runtime, model=ActingModel(script=Script(turns=list(turns)), during=during))
+
+
+class WorkerLost(BaseException):
+    """Ends a worker's work on the spot: nothing in the run's own code handles it."""
+
+
+def lose_worker() -> None:
+    """Stand in for a worker that is killed."""
+    raise WorkerLost
+
+
+def request_cancel(postgresql: Connection, run_id: UUID) -> None:
+    """Ask for a running or waiting run to be cancelled, as the service does."""
+    postgresql.execute(
+        "UPDATE management.runs SET cancel_requested_at = now() WHERE id = %s", [run_id]
+    )
+    for table, status in (("approvals", "pending"), ("operations", "proposed")):
+        postgresql.execute(
+            f"UPDATE management.{table} SET status = 'cancelled' "
+            "WHERE run_id = %s AND status::text = %s",
+            [run_id, status],
+        )
     postgresql.commit()

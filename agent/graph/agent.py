@@ -22,11 +22,12 @@ from crud.approvals import open_approval, read_decisions
 from crud.rows import SourceSection
 from crud.schema_description import find_drift, load_schema, schema_view
 from graph.checkpoints import open_checkpointer
-from graph.context import RunContext, RunFailedError
+from graph.context import RunContext, RunFailedError, check_may_continue
 from graph.middleware import (
     ModelCalls,
     Proposals,
     RunLimits,
+    StopCheck,
     ToolErrors,
     approval_pause,
     gated_calls,
@@ -77,6 +78,7 @@ def build_agent(
 ) -> CompiledStateGraph[Any, RunContext, Any, Any]:
     """Build the agent with its tools and middleware, saving progress in `checkpointer`."""
     middleware: list[AgentMiddleware[Any, RunContext, Any]] = [
+        StopCheck(),
         RunLimits(),
         ModelCalls(),
         ToolErrors(),
@@ -96,7 +98,7 @@ def build_agent(
     )
 
 
-def run_agent(runtime: Runtime, run_id: UUID, source: LoadedSource) -> bool:
+def run_agent(runtime: Runtime, run_id: UUID, source: LoadedSource, *, attempt: int = 0) -> bool:
     """Run the agent until it has finished with the source, or needs an approval.
 
     Progress is saved after every step under the run's id. If there is some already,
@@ -107,6 +109,7 @@ def run_agent(runtime: Runtime, run_id: UUID, source: LoadedSource) -> bool:
         runtime: The worker's runtime.
         run_id: The run.
         source: The run's source.
+        attempt: How many times the run had been recovered when this worker took it.
 
     Returns:
         Whether it finished. If not, its approval was opened and the run now waits.
@@ -114,10 +117,14 @@ def run_agent(runtime: Runtime, run_id: UUID, source: LoadedSource) -> bool:
     Raises:
         RunFailedError: If the run reaches a limit, the model can't be used, or the
             stored tables no longer match their description at the end.
+        RunCancelledError: If an admin cancelled the run.
+        RunTakenOverError: If the run is no longer this worker's.
+        WorkerStoppingError: If the worker is shutting down.
     """
     context = RunContext(
         runtime=runtime,
         run_id=run_id,
+        attempt=attempt,
         source=SourceWrapper(source.sections, _tag_suffix(run_id)),
         sections=[SourceSection(s.index, s.title, s.pages) for s in source.sections],
     )
@@ -150,6 +157,7 @@ def run_agent(runtime: Runtime, run_id: UUID, source: LoadedSource) -> bool:
         if state.interrupts:
             # Opened only once the pause is saved, so a quick decision finds it.
             with unit_of_work(runtime) as work:
+                check_may_continue(work, run_id, attempt, lock=True)
                 open_approval(work, run_id, state.interrupts[0].value)
             return False
     _check_drift(runtime)

@@ -28,7 +28,7 @@ from crud.operations import (
     propose_operation,
 )
 from crud.rows import RowError
-from graph.context import RunContext, RunFailedError
+from graph.context import RunContext, RunFailedError, check_may_continue
 from runtime import unit_of_work
 from sources import SourceError
 from tools.proposals import prepare_proposal
@@ -37,6 +37,33 @@ logger = logging.getLogger(__name__)
 
 MAX_MODEL_TURNS = 200  # far more than a long document needs; stops a run going in circles
 MAX_RUN_TOKENS = 5_000_000  # input and output over the whole run; caps what one run can cost
+
+
+class StopCheck(AgentMiddleware[AgentState[Any], RunContext]):
+    """Stop before the next model or tool call if the run was cancelled or must move on.
+
+    The step in progress always finishes, so nothing is left half-written.
+    """
+
+    def before_model(
+        self, state: AgentState[Any], runtime: Runtime[RunContext]
+    ) -> dict[str, Any] | None:
+        """Check before each model call."""
+        self._check(runtime.context)
+        return None
+
+    def wrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], ToolMessage | Command[Any]],
+    ) -> ToolMessage | Command[Any]:
+        """Check before each tool call."""
+        self._check(cast("RunContext", request.runtime.context))
+        return handler(request)
+
+    def _check(self, context: RunContext) -> None:
+        with unit_of_work(context.runtime) as work:
+            check_may_continue(work, context.run_id, context.attempt)
 
 
 class RunLimits(AgentMiddleware[AgentState[Any], RunContext]):

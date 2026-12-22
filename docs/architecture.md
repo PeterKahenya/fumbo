@@ -255,11 +255,15 @@ agent/
 ├── logs.py              # JSON logs on stdout, with run_id and task_id bound
 ├── runtime.py           # what tasks work with; units of work that publish and send only after commit
 ├── mail.py              # SMTP email (STARTTLS when offered)
+├── shutdown.py          # tells every process of a worker that it is stopping
 ├── schema/              # Pydantic: tool arguments, JSON Patch operations, schema description entries, run summary
 │   ├── operations.py    # the structure tools' JSON Patch operations, names and the x-sql-type allow-list
 │   ├── description.py   # the schema description in memory (tables, columns, references)
 ├── tasks/               # Celery tasks (§5.3)
-│   ├── runs.py          # dispatch, execute, resume, sweep
+│   ├── runs.py          # dispatch, execute, resume, recover
+│   ├── sweep.py         # lost workers and lost messages
+│   ├── heartbeat.py     # shows that a worker is alive during a long step
+│   ├── maintenance.py   # prune old checkpoints
 │   ├── rollback.py      # plan_rollback, rollback
 │   ├── schedule.py      # tick: start recurring tasks that are due
 │   ├── watch.py         # scan the watched location
@@ -935,7 +939,8 @@ The Celery tasks:
 | `runs.execute(run_id)` | runs | dispatch | Runs the agent (§5.4). Guarded by the run's status, so a redelivered message never runs a run twice. |
 | `runs.resume(run_id)` | runs | service, `approvals.expire` | Moves the run from `awaiting_approval` to `running` with a conditional update, so a duplicate message does nothing. Then resumes from the checkpoint with the decisions, unless the run has a cancel request (§5.11). |
 | `runs.plan_rollback(rollback_id)` / `runs.rollback(rollback_id)` | default / runs | service | §5.10 |
-| `runs.sweep()` | default | beat, every minute | Recovers from lost workers and lost messages. When a run's heartbeat is older than 5 minutes, the worker was lost: if the run has a cancel request, sweep finishes it as cancelled; otherwise, the first time, sweep resumes the run from its last checkpoint (§5.11), and the second time, it fails the run. It fails rollbacks whose heartbeat stopped. It re-sends: `runs.dispatch` for tasks with queued runs and nothing active; `runs.execute` for runs dispatched but never started; `runs.resume` for runs still awaiting approval after their approval was closed; `runs.plan_rollback` and `runs.rollback` for rollbacks stuck in planning, or confirmed but not started; and `notify.email` for notifications with `email_wanted` that are still not emailed after 5 minutes. Every task it re-sends is guarded by status, so a re-send never does work twice. |
+| `runs.recover(run_id)` | runs | sweep, a worker shutting down | Takes over a running run that has no heartbeat, which is how a lost or stopping worker's run is handed on, and carries on from its last checkpoint. Taking it sets the heartbeat, so a duplicate message does nothing. |
+| `runs.sweep()` | default | beat, every minute | Recovers from lost workers and lost messages. When a run's heartbeat is older than 5 minutes, the worker was lost: if the run has a cancel request, sweep finishes it as cancelled; otherwise, the first time, sweep resumes the run from its last checkpoint (§5.11), and the second time, it fails the run. It fails rollbacks whose heartbeat stopped. It re-sends: `runs.dispatch` for tasks with queued runs and nothing active; `runs.execute` for runs dispatched but never started; `runs.resume` for runs still awaiting approval after their approval was closed; `runs.recover` for runs handed over but not taken; `runs.plan_rollback` and `runs.rollback` for rollbacks stuck in planning, or confirmed but not started; and `notify.email` for notifications with `email_wanted` that are still not emailed after 5 minutes, giving up after a day. Every task it re-sends is guarded by status, so a re-send never does work twice. |
 | `schedule.tick()` | default | beat, every minute | Creates runs for enabled recurring tasks whose `next_run_at` has passed, then moves `next_run_at` on with croniter in the task's time zone. For example, the CBK bulletin publishes on Fridays at 15:00 EAT, so the task could use `30 15 * * 5` in `Africa/Nairobi`. |
 | `watch.scan()` | default | beat, every 15 s | Skips the scan unless `watch_interval_seconds` has passed since the last one. Then walks `watched/`, ignoring hidden, partial and still-changing files. Hashes each new file, matches it against the file-arrival tasks' patterns, and creates runs or flags the file as unhandled. A file that matches several tasks starts a run of each. The time of the last scan is kept in Redis (`fumbo:watch:last_scan`); losing it only makes the next scan early. |
 | `approvals.expire()` | default | beat, every minute | Closes pending approvals past `expires_at` with the same conditional update the service uses (§5.7). Only operations still undecided become `timed_out`; decided ones keep their decision. Then sends `runs.resume`. |
@@ -994,7 +999,7 @@ flowchart TB
 | Special instructions | From the task |
 
 **Middleware**, in order:
-1. *Cancel check.* Before each model call and each tool call, it reads `runs.cancel_requested_at`. If it is set, the run stops there (§5.11).
+1. *Cancel check.* Before each model call and each tool call, it reads `runs.cancel_requested_at`. If it is set, the run stops there (§5.11). The same check stops a run that another worker has taken over, or whose worker is shutting down.
 2. *Tool errors → messages.* An exception becomes an error `ToolMessage` the model can react to.
 3. *Human in the loop.* First, each gated call is checked and previewed, and recorded as a proposed `operations` row. A call that could never be applied, such as one with a wrong path or a filter that matches nothing, goes straight back to the model as an error, so no admin is asked about it. Then the run pauses on the rest. `interrupt_on` is built from one `APPROVAL_REQUIRED` set in code that mirrors Appendix A. Parallel tool calls are turned off where the provider allows it, so a model turn usually proposes one change. An approval can still hold several operations.
 4. *Approval guard and journaling.* Before a gated tool writes anything, the guard claims its `operations` row inside the tool's own transaction: `UPDATE operations SET status = 'applied' WHERE run_id = … AND tool_call_id = … AND status = 'approved' AND args_digest = <sha256 of this call's canonical arguments> RETURNING id`. No row back means there is no approval for these exact arguments, and the tool raises. The claim commits with the write, so an approval is used once. If the write fails, the transaction rolls back and the guard records the operation as `failed`. After any write, it records the operation's result.
@@ -1157,13 +1162,13 @@ Runs that are running or awaiting approval can't be rolled back; completed, fail
 - **Re-run** creates a new run with `rerun_of_id` and the same trigger: the same file for file runs, and a fresh fetch for web pages. The admin can re-run, roll back, or both (spec 11).
 - Calls to the model and to web pages have timeouts and retries with backoff. Celery uses `acks_late` with prefetch 1.
 - Workers send a heartbeat to `runs.heartbeat_at` every 30 s from a background thread, so a long document conversion or a slow model call doesn't stop it.
-- A run may last at most 2 hours. The Redis transport's `visibility_timeout` is set to 3 hours, so a long run is never redelivered to a second worker while the first is still working on it.
+- A run may work for at most 2 hours at a stretch. Time spent waiting for an approval doesn't count. Celery's soft time limit enforces it, and the run fails with that reason. The Redis transport's `visibility_timeout` is set to 3 hours, so a long run is never redelivered to a second worker while the first is still working on it.
 - **Cancelling** (`POST /runs/{id}/cancel`, spec 11) depends on where the run is:
   - *Waiting to start:* the service sets it to `cancelled` with a conditional update (`WHERE status = 'queued'`). `runs.execute` is guarded by status, so a run already dispatched never starts.
   - *Running:* the service sets `cancel_requested_at` and `cancelled_by`. The cancel check (§5.4) stops the run before its next model or tool call, so the step in progress finishes and nothing is left half-written. The worker writes the summary, sets the status to `cancelled` and dispatches the task's next queued run.
   - *Awaiting approval:* in one transaction, the service sets the cancel request and closes the approval with the same conditional update as a decision (`WHERE status = 'pending'`), setting it and its undecided operations to `cancelled`. Then it sends `runs.resume`, which finds the cancel request and ends the run the same way, without calling the model.
   - Changes the run already applied stay, journaled and in its summary, until the run is rolled back (§5.10).
-- A lost worker doesn't have to lose the run. LangGraph checkpoints after every step, so `runs.sweep` resumes the run from its last checkpoint once (`runs.recoveries`). Tool calls are idempotent by `tool_call_id`: a call already applied returns its recorded result instead of running again. A second loss fails the run. On shutdown, a worker stops at the end of its current step, so a deploy interrupts long runs cleanly and they resume on another worker.
+- A lost worker doesn't have to lose the run. LangGraph checkpoints after every step, so `runs.sweep` resumes the run from its last checkpoint once (`runs.recoveries`). Tool calls are idempotent by `tool_call_id`: a call already applied returns its recorded result instead of running again. A second loss fails the run. If the first worker was only frozen and comes back, it finds that `recoveries` has moved on and leaves the run alone. On shutdown, a worker stops at the end of its current step and hands the run over (`runs.recover`), without counting it as a loss, so a deploy interrupts long runs cleanly and they resume on another worker.
 
 ### 5.12 Safety
 

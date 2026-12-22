@@ -57,9 +57,7 @@ def open_approval(work: Work, run_id: UUID, interrupt: Any) -> UUID:
         .values(approval_id=approval.id)
     )
     work.connection.execute(
-        update(runs)
-        .where(runs.c.id == run_id, runs.c.status == "running")
-        .values(status="awaiting_approval")
+        update(runs).where(runs.c.id == run_id).values(status="awaiting_approval")
     )
     previews = work.connection.scalars(
         select(operations.c.preview)
