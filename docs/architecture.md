@@ -275,6 +275,7 @@ agent/
 │   └── prompts/extraction.md
 ├── tools/               # the tools the model can call (§5.5)
 │   ├── calls.py         # writing once per tool call, and answers that fit
+│   ├── proposals.py     # checks and previews a call that needs approval
 │   ├── source.py  schema.py  read.py  write.py
 ├── crud/                # everything that touches the data store
 │   ├── schema_description.py  # read, write, render as JSON Schema, drift check
@@ -282,7 +283,9 @@ agent/
 │   ├── rows.py          # insert / update / delete with duplicate and revision detection
 │   ├── journal.py       # schema_changes and row_changes
 │   ├── runs.py          # creating and numbering runs
-│   ├── operations.py    # the operations row behind every write
+│   ├── operations.py    # the operations row behind every write, APPROVAL_REQUIRED and the approval guard
+│   ├── previews.py      # what a change that needs approval would do
+│   ├── approvals.py     # opening an approval and reading its decisions
 │   ├── summary.py       # the run summary, from operations and the journal
 │   ├── events.py        # run_events with gap-free seq, published after commit
 │   ├── locks.py         # advisory locks, one namespace each
@@ -993,7 +996,7 @@ flowchart TB
 **Middleware**, in order:
 1. *Cancel check.* Before each model call and each tool call, it reads `runs.cancel_requested_at`. If it is set, the run stops there (§5.11).
 2. *Tool errors → messages.* An exception becomes an error `ToolMessage` the model can react to.
-3. *Human in the loop.* `interrupt_on` is built from one `APPROVAL_REQUIRED` set in code that mirrors Appendix A. Parallel tool calls are turned off where the provider allows it, so a model turn usually proposes one change. An approval can still hold several operations.
+3. *Human in the loop.* First, each gated call is checked and previewed, and recorded as a proposed `operations` row. A call that could never be applied, such as one with a wrong path or a filter that matches nothing, goes straight back to the model as an error, so no admin is asked about it. Then the run pauses on the rest. `interrupt_on` is built from one `APPROVAL_REQUIRED` set in code that mirrors Appendix A. Parallel tool calls are turned off where the provider allows it, so a model turn usually proposes one change. An approval can still hold several operations.
 4. *Approval guard and journaling.* Before a gated tool writes anything, the guard claims its `operations` row inside the tool's own transaction: `UPDATE operations SET status = 'applied' WHERE run_id = … AND tool_call_id = … AND status = 'approved' AND args_digest = <sha256 of this call's canonical arguments> RETURNING id`. No row back means there is no approval for these exact arguments, and the tool raises. The claim commits with the write, so an approval is used once. If the write fails, the transaction rolls back and the guard records the operation as `failed`. After any write, it records the operation's result.
 5. *Plan.* LangChain's `TodoListMiddleware` gives the model a `write_todos` tool. The prompt asks for a plan after reading the outline and before the first write, and for the plan to be kept current. Each call is stored as a `plan` event with every step and its state (pending, in progress or done). The live run shows the plan and "Step 4 of 10" from the latest one (spec 11).
 
@@ -1055,18 +1058,18 @@ Structure changes must not stall dashboards. Each DDL statement runs with `SET L
 ### 5.7 Approvals
 
 1. The model proposes a gated operation, and the middleware interrupts.
-2. The worker stores an `approvals` row (`expires_at` = now + approval timeout) and an `operations` row per proposed call, each with a **preview** of what it would change:
+2. Once the pause is saved in the checkpoint, the worker stores an `approvals` row (`expires_at` = now + approval timeout) and attaches the turn's `operations` rows to it, each with a **preview** of what it would change:
 
    | Operation | Preview |
    |---|---|
    | `create_table` | The table and its columns, and the DDL |
-   | `remove_table` | Row count, and tables that reference it |
+   | `remove_table` | Row count. A table that others reference is refused, not proposed. |
    | `change_column` | Before and after, the DDL, how many values would not convert, and whether it rewrites the table |
    | `remove_column` | How many non-null values would be archived |
    | `update_rows` | The matching rows, frozen into `operations.target_rows` (each row's `_row_id` and a hash of its values); before → after for up to 20 of them; whether these are revisions |
    | `delete_rows` | The matching rows, frozen the same way, and a sample |
 
-   Every preview also names the source section the change came from, with its title and pages, so the admin can check the figure against the page. Every operation also stores `args_digest`, which the guard checks (§5.4). An update or delete that matches more than 10,000 rows is refused at preview, and the agent must narrow it. When an approved update or delete runs, it touches only the frozen rows: rows added after the preview are never changed. If any frozen row has changed since the preview (its hash no longer matches), the operation fails with "rows changed since approval", and the agent can propose it again.
+   Every preview also carries the model's `reason`, which every gated tool requires, and names the source section the change came from, with its title and pages, so the admin can check the figure against the page. Every operation also stores `args_digest`, which the guard checks (§5.4). An update or delete that matches more than 10,000 rows is refused at preview, and the agent must narrow it. When an approved update or delete runs, it touches only the frozen rows: rows added after the preview are never changed. If any frozen row has changed since the preview (its hash no longer matches), the operation fails with "rows changed since approval", and the agent can propose it again.
 
 3. The run is set to `awaiting_approval`. Admins get an in-app notification, plus email if `email_on_approval_needed` is on. The worker exits.
 4. An admin decides each operation in the approval: **approve**, **reject**, or **give feedback** (a rejection with a message, so the agent can propose something better). Each decision is recorded with `UPDATE operations … WHERE status = 'proposed'`. When the last one is in, the service closes the approval with `UPDATE approvals SET status = 'decided' WHERE id = … AND status = 'pending' RETURNING id`, and sends `runs.resume` only if a row came back.

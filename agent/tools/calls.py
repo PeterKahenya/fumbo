@@ -1,14 +1,26 @@
 """What the tools share: the call being answered, writing once, and answers that fit."""
 
 import json
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from typing import Annotated, Any
 from uuid import UUID
 
 from langchain.tools import ToolRuntime
 from langchain_core.messages import AIMessage
+from pydantic import Field
 
-from crud.operations import OperationKind, record_operation, recorded_result, store_result
+from crud.ddl import StructureError
+from crud.operations import (
+    APPROVAL_REQUIRED,
+    OperationKind,
+    claim_operation,
+    fail_operation,
+    record_operation,
+    recorded_result,
+    store_result,
+)
+from crud.rows import RowError, SourceSection
 from crud.structure import change_structure
 from graph.context import RunContext
 from runtime import Work, unit_of_work
@@ -20,6 +32,19 @@ MAX_ANSWER_CHARS = 40_000  # about 10,000 tokens, like a section of the source
 # argument to the model instead of filling it in.
 Call = ToolRuntime[RunContext, Any]
 
+SourceSectionArg = Annotated[
+    int, Field(description="The number of the source section this came from.")
+]
+ReasonArg = Annotated[
+    str,
+    Field(
+        min_length=1,
+        description=(
+            "Why the change is needed, in one or two plain sentences for the admin who decides."
+        ),
+    ),
+]
+
 
 def call_args(call: Call) -> dict[str, Any]:
     """Return the arguments exactly as the model wrote them, before any validation."""
@@ -28,7 +53,20 @@ def call_args(call: Call) -> dict[str, Any]:
             for tool_call in message.tool_calls:
                 if tool_call["id"] == call.tool_call_id:
                     return tool_call["args"]
-    raise LookupError("The tool call isn't part of the conversation.")
+    raise RuntimeError("The tool call isn't part of the conversation.")
+
+
+def source_section(context: RunContext, index: int) -> SourceSection:
+    """Return the run's source section numbered `index`, or raise a `RowError`."""
+    for section in context.sections:
+        if section.index == index:
+            return section
+    raise RowError(
+        f"The source has no section {index}; its sections are 1 to {len(context.sections)}."
+    )
+
+
+# --- Writing once --------------------------------------------------------------------------
 
 
 def write_rows_once(
@@ -44,44 +82,76 @@ def write_rows_once(
 
     Returns:
         The answer as JSON: `write`'s, or the recorded one if the call is a replay.
+
+    Raises:
+        ApprovalError: If the operation needs an approval and this exact call has none.
     """
-    context, tool_call_id = call.context, str(call.tool_call_id)
-    with unit_of_work(context.runtime) as work:
-        done = recorded_result(work, context.run_id, tool_call_id)
+    context = call.context
+    with _recording_failure(call, kind), unit_of_work(context.runtime) as work:
+        done = recorded_result(work, context.run_id, str(call.tool_call_id))
         if done is not None:
             return answer(done)
-        operation_id = record_operation(work, context.run_id, tool_call_id, kind, call_args(call))
+        operation_id = _begin(work, call, kind)
         result = write(work, operation_id)
         store_result(work, operation_id, result)
     return answer(result)
 
 
 def change_structure_once(call: Call, kind: OperationKind, operation: Operation) -> str:
-    """Apply a structure change with its operation, unless it was already done."""
-    context, tool_call_id = call.context, str(call.tool_call_id)
+    """Apply a structure change with its operation, unless it was already done.
+
+    Raises:
+        ApprovalError: If the operation needs an approval and this exact call has none.
+        StructureError: If the change can't be made.
+    """
+    context = call.context
     with unit_of_work(context.runtime) as work:
-        done = recorded_result(work, context.run_id, tool_call_id)
+        done = recorded_result(work, context.run_id, str(call.tool_call_id))
     if done is not None:
         return answer(done)
-    claimed: list[UUID] = []
+    begun: list[UUID] = []  # one entry per attempt: a busy table makes the change retry
 
     def _claim(work: Work) -> UUID:
-        claimed.append(record_operation(work, context.run_id, tool_call_id, kind, call_args(call)))
-        return claimed[-1]
+        begun.append(_begin(work, call, kind))
+        return begun[-1]
 
     def _result(table_id: UUID, description: dict[str, Any]) -> dict[str, Any]:
         return {"table_id": str(table_id), "table": description}
 
-    applied = change_structure(
-        context.runtime,
-        context.run_id,
-        operation,
-        claim=_claim,
-        on_applied=lambda work, change: store_result(
-            work, claimed[-1], _result(change.table_id, change.description)
-        ),
-    )
+    with _recording_failure(call, kind):
+        applied = change_structure(
+            context.runtime,
+            context.run_id,
+            operation,
+            claim=_claim,
+            on_applied=lambda work, change: store_result(
+                work, begun[-1], _result(change.table_id, change.description)
+            ),
+        )
     return answer(_result(applied.table_id, applied.description))
+
+
+def _begin(work: Work, call: Call, kind: OperationKind) -> UUID:
+    """Claim the approval of a gated write, or record a write that needs none."""
+    run_id, tool_call_id, args = call.context.run_id, str(call.tool_call_id), call_args(call)
+    if kind in APPROVAL_REQUIRED:
+        return claim_operation(work, run_id, tool_call_id, args)
+    return record_operation(work, run_id, tool_call_id, kind, args)
+
+
+@contextmanager
+def _recording_failure(call: Call, kind: OperationKind) -> Iterator[None]:
+    """Mark an approved operation as failed when its write is refused and rolled back."""
+    try:
+        yield
+    except (RowError, StructureError) as e:
+        if kind in APPROVAL_REQUIRED:
+            with unit_of_work(call.context.runtime) as work:
+                fail_operation(work, call.context.run_id, str(call.tool_call_id), str(e))
+        raise
+
+
+# --- Answers -------------------------------------------------------------------------------
 
 
 def answer(result: dict[str, Any]) -> str:

@@ -661,6 +661,7 @@ def preview_update(
         sample=[
             {
                 "row_id": r["_row_id"],
+                "key": {k: jsonable(r[k]) for k in schema_table.primary_key},
                 "before": {k: jsonable(r[k]) for k in coerced},
                 "after": {k: jsonable(v) for k, v in coerced.items()},
             }

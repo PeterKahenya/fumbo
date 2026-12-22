@@ -81,3 +81,43 @@ def stored(postgresql: Connection, table: str, columns: str) -> list[tuple[Any, 
     rows = postgresql.execute(f"SELECT {columns} FROM data.{table} ORDER BY 1, 2").fetchall()
     postgresql.commit()
     return [tuple(row) for row in rows]
+
+
+def approval_of(postgresql: Connection, run_id: UUID) -> dict[str, Any]:
+    """The run's latest approval."""
+    row = postgresql.execute(
+        "SELECT id, status::text, extract(epoch FROM expires_at - requested_at), interrupt "
+        "FROM management.approvals WHERE run_id = %s ORDER BY id DESC LIMIT 1",
+        [run_id],
+    ).fetchone()
+    postgresql.commit()
+    assert row is not None
+    return {"id": row[0], "status": row[1], "seconds": int(row[2]), "interrupt": row[3]}
+
+
+def operations_of(postgresql: Connection, run_id: UUID) -> list[dict[str, Any]]:
+    """The run's operations, in order."""
+    columns = ("id", "approval_id", "kind", "args", "preview", "target_rows", "status", "error")
+    rows = postgresql.execute(
+        f"SELECT {', '.join(columns)} FROM management.operations WHERE run_id = %s ORDER BY seq",
+        [run_id],
+    ).fetchall()
+    postgresql.commit()
+    return [dict(zip(columns, row, strict=True)) for row in rows]
+
+
+def decide(postgresql: Connection, run_id: UUID, *decisions: tuple[str, str | None]) -> None:
+    """Decide the waiting operations in order and close the approval, as the service does."""
+    waiting = [o for o in operations_of(postgresql, run_id) if o["status"] == "proposed"]
+    for operation, (status, feedback) in zip(waiting, decisions, strict=True):
+        postgresql.execute(
+            "UPDATE management.operations SET status = %s, feedback = %s, decided_at = now() "
+            "WHERE id = %s",
+            [status, feedback, operation["id"]],
+        )
+    postgresql.execute(
+        "UPDATE management.approvals SET status = 'decided', resolved_at = now() "
+        "WHERE run_id = %s AND status = 'pending'",
+        [run_id],
+    )
+    postgresql.commit()

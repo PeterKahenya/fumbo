@@ -29,6 +29,16 @@ type OperationKind = Literal[
 ]
 
 
+# Appendix A of the spec. A test pins it: changing it means changing the spec.
+APPROVAL_REQUIRED: frozenset[OperationKind] = frozenset(
+    {"create_table", "remove_table", "change_column", "remove_column", "update_rows", "delete_rows"}
+)
+
+
+class ApprovalError(Exception):
+    """A change that needs approval has none for these exact arguments."""
+
+
 def args_digest(args: Mapping[str, Any]) -> str:
     """Return the SHA-256 of a call's arguments, the same whatever their order."""
     canonical = json.dumps(args, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -68,6 +78,103 @@ def record_operation(
         .returning(operations.c.id)
     )
     return operation_id
+
+
+def is_recorded(work: Work, run_id: UUID, tool_call_id: str) -> bool:
+    """Tell whether the call already has an operation, whatever its status."""
+    operations = work.tables.operations
+    return (
+        work.connection.scalar(
+            select(operations.c.id).where(
+                operations.c.run_id == run_id, operations.c.tool_call_id == tool_call_id
+            )
+        )
+        is not None
+    )
+
+
+def propose_operation(
+    work: Work,
+    run_id: UUID,
+    tool_call_id: str,
+    kind: OperationKind,
+    args: Mapping[str, Any],
+    *,
+    preview: Mapping[str, Any],
+    target_rows: list[dict[str, Any]] | None,
+) -> None:
+    """Record a change that needs approval, with what it would do. Nothing is applied."""
+    operations = work.tables.operations
+    work.connection.execute(
+        insert(operations).values(
+            run_id=run_id,
+            seq=next_operation_seq(work, run_id),
+            tool_call_id=tool_call_id,
+            kind=kind,
+            args=dict(args),
+            args_digest=args_digest(args),
+            preview=dict(preview),
+            target_rows=target_rows,
+            status="proposed",
+        )
+    )
+
+
+def claim_operation(work: Work, run_id: UUID, tool_call_id: str, args: Mapping[str, Any]) -> UUID:
+    """Use up the approval of one call, in the transaction that makes its change.
+
+    Args:
+        work: The unit of work that makes the change. If it rolls back, so does the claim.
+        run_id: The run.
+        tool_call_id: The approved call.
+        args: The arguments the call is about to run with.
+
+    Returns:
+        The operation's id.
+
+    Raises:
+        ApprovalError: If the call isn't approved, was already applied, or its
+            arguments aren't the ones that were approved.
+    """
+    operations = work.tables.operations
+    operation_id: UUID | None = work.connection.scalar(
+        update(operations)
+        .where(
+            operations.c.run_id == run_id,
+            operations.c.tool_call_id == tool_call_id,
+            operations.c.status == "approved",
+            operations.c.args_digest == args_digest(args),
+        )
+        .values(status="applied", applied_at=func.now())
+        .returning(operations.c.id)
+    )
+    if operation_id is None:
+        raise ApprovalError("This change has no approval for these exact arguments.")
+    return operation_id
+
+
+def fail_operation(work: Work, run_id: UUID, tool_call_id: str, error: str) -> None:
+    """Record that an approved change could not be made."""
+    operations = work.tables.operations
+    work.connection.execute(
+        update(operations)
+        .where(
+            operations.c.run_id == run_id,
+            operations.c.tool_call_id == tool_call_id,
+            operations.c.status == "approved",
+        )
+        .values(status="failed", error=error)
+    )
+
+
+def drop_unfinished_operations(work: Work, run_id: UUID) -> None:
+    """Cancel what an ending run proposed or got approved but never carried out."""
+    operations = work.tables.operations
+    work.connection.execute(
+        update(operations)
+        .where(operations.c.run_id == run_id, operations.c.status.in_(("proposed", "approved")))
+        .values(status="cancelled")
+    )
 
 
 def next_operation_seq(work: Work, run_id: UUID) -> int:

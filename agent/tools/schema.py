@@ -5,12 +5,44 @@ from typing import Annotated
 from langchain.tools import tool
 from pydantic import Field
 
-from schema.operations import AddColumn, RenameTable, ReplaceTableField
-from tools.calls import Call, change_structure_once
+from schema.operations import (
+    AddColumn,
+    CreateTable,
+    RemoveColumn,
+    RemoveTable,
+    RenameColumn,
+    RenameTable,
+    ReplaceColumn,
+    ReplaceTableField,
+)
+from tools.calls import Call, ReasonArg, SourceSectionArg, change_structure_once
 
-SourceSectionArg = Annotated[
-    int, Field(description="The number of the source section that calls for this.")
-]
+
+@tool
+def create_table(
+    operation: CreateTable, reason: ReasonArg, source_section: SourceSectionArg, runtime: Call
+) -> str:
+    """Create a table. An admin must approve it first.
+
+    `operation` is one JSON Patch operation: {"op": "add", "path": "/properties/<table>",
+    "value": {"name": "<table>", "title": "Readable name", "description": "What one row
+    is", "type": "array", "items": {"type": "object", "properties": {"<column>": {...}}}}}.
+    Each column is written as in `add_column`. At least one must have "x-primary-key":
+    true. Columns starting with _ are reserved: Fumbo adds its own.
+    """
+    return change_structure_once(runtime, "create_table", operation)
+
+
+@tool
+def remove_table(
+    operation: RemoveTable, reason: ReasonArg, source_section: SourceSectionArg, runtime: Call
+) -> str:
+    """Remove a table and all its rows. An admin must approve it first.
+
+    `operation` is {"op": "remove", "path": "/properties/<table>"}. A table that others
+    refer to can't be removed.
+    """
+    return change_structure_once(runtime, "remove_table", operation)
 
 
 @tool
@@ -42,3 +74,33 @@ def add_column(operation: AddColumn, source_section: SourceSectionArg, runtime: 
     table that has rows only takes columns that allow nulls.
     """
     return change_structure_once(runtime, "add_column", operation)
+
+
+@tool
+def change_column(
+    operation: Annotated[ReplaceColumn | RenameColumn, Field(discriminator="op")],
+    reason: ReasonArg,
+    source_section: SourceSectionArg,
+    runtime: Call,
+) -> str:
+    """Change or rename a column. An admin must approve it first.
+
+    `operation` is one JSON Patch operation:
+    - {"op": "replace", "path": "/properties/<table>/items/properties/<column>", "value":
+      {...}} to change its type, key, reference or wording. `value` is the whole column, as
+      in `add_column`, not only what changes;
+    - {"op": "move", "from": "<column path>", "path": "<new column path>"} to rename it.
+    """
+    return change_structure_once(runtime, "change_column", operation)
+
+
+@tool
+def remove_column(
+    operation: RemoveColumn, reason: ReasonArg, source_section: SourceSectionArg, runtime: Call
+) -> str:
+    """Remove a column and its values. An admin must approve it first.
+
+    `operation` is {"op": "remove", "path":
+    "/properties/<table>/items/properties/<column>"}.
+    """
+    return change_structure_once(runtime, "remove_column", operation)

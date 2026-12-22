@@ -1,21 +1,37 @@
 """What happens around every model and tool call of a run (architecture §5.4)."""
 
 import logging
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Sequence
+from typing import Any, cast
 
-from langchain.agents.middleware import AgentMiddleware, AgentState, ModelRequest, ModelResponse
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    AgentState,
+    HumanInTheLoopMiddleware,
+    InterruptOnConfig,
+    ModelRequest,
+    ModelResponse,
+)
 from langchain.agents.middleware.types import ToolCallRequest
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, ToolCall, ToolMessage
 from langchain_openai import ChatOpenAI
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 from openai import OpenAIError
 
 from crud.ddl import StructureError
+from crud.operations import (
+    APPROVAL_REQUIRED,
+    ApprovalError,
+    OperationKind,
+    is_recorded,
+    propose_operation,
+)
 from crud.rows import RowError
 from graph.context import RunContext, RunFailedError
+from runtime import unit_of_work
 from sources import SourceError
+from tools.proposals import prepare_proposal
 
 logger = logging.getLogger(__name__)
 
@@ -79,8 +95,72 @@ class ToolErrors(AgentMiddleware[AgentState[Any], RunContext]):
         """Run the tool."""
         try:
             return handler(request)
-        except (RowError, StructureError, SourceError, LookupError) as e:
+        except (KeyError, IndexError):
+            raise  # a fault in the code, though Python counts it as a LookupError
+        except (RowError, StructureError, SourceError, ApprovalError, LookupError) as e:
             return error_message(request.tool_call["name"], request.tool_call["id"], str(e))
+
+
+# --- Approvals -----------------------------------------------------------------------------
+
+
+class Proposals(AgentMiddleware[AgentState[Any], RunContext]):
+    """Preview the gated calls of a turn and record them, before the run pauses on them.
+
+    A call that could never be applied is answered with the reason straight away, so no
+    admin is asked about it. This is its own step of the graph, saved before the pause,
+    so resuming doesn't preview anything again.
+    """
+
+    def after_model(
+        self, state: AgentState[Any], runtime: Runtime[RunContext]
+    ) -> dict[str, Any] | None:
+        """Record each gated call as a proposed operation, or refuse it."""
+        context = runtime.context
+        refusals = []
+        for call in gated_calls(state["messages"]):
+            name, call_id, args = call["name"], str(call["id"]), call["args"]
+            try:
+                with unit_of_work(context.runtime) as work:
+                    if is_recorded(work, context.run_id, call_id):
+                        continue  # recorded by a worker that was lost before saving the step
+                    proposal = prepare_proposal(work, context, name, args)
+                    propose_operation(
+                        work,
+                        context.run_id,
+                        call_id,
+                        cast("OperationKind", name),
+                        args,
+                        preview=proposal.preview,
+                        target_rows=proposal.target_rows,
+                    )
+            except (RowError, StructureError) as e:
+                refusals.append(error_message(name, call_id, str(e)))
+        return {"messages": refusals} if refusals else None
+
+
+def approval_pause() -> HumanInTheLoopMiddleware[AgentState[Any], RunContext, Any]:
+    """Build the middleware that pauses the run on every gated call."""
+    config = InterruptOnConfig(
+        allowed_decisions=["approve", "reject"],
+        # The answer must be the same when the run resumes, so it only looks at the
+        # conversation: calls refused by `Proposals` have their answer already.
+        when=lambda request: request.tool_call in gated_calls(request.state["messages"]),
+    )
+    return HumanInTheLoopMiddleware(interrupt_on=dict.fromkeys(APPROVAL_REQUIRED, config))
+
+
+def gated_calls(messages: Sequence[BaseMessage]) -> list[ToolCall]:
+    """Return the model's latest calls that need approval and have no answer yet."""
+    answered = {m.tool_call_id for m in messages if isinstance(m, ToolMessage)}
+    latest = next((m for m in reversed(messages) if isinstance(m, AIMessage)), None)
+    if latest is None:
+        return []
+    return [
+        call
+        for call in latest.tool_calls
+        if call["name"] in APPROVAL_REQUIRED and call["id"] not in answered
+    ]
 
 
 def error_message(tool: str, tool_call_id: str | None, reason: str) -> ToolMessage:

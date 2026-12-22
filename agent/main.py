@@ -27,12 +27,20 @@ RUNS_QUEUE_TASKS = ("runs.execute", "runs.resume", "runs.rollback")  # the long-
 # redelivered to a second worker.
 VISIBILITY_TIMEOUT_SECONDS = 3 * 60 * 60
 
-TASK_MODULES = ("tasks.runs", "tasks.schedule", "tasks.watch", "tasks.notify")
+TASK_MODULES = (
+    "tasks.runs",
+    "tasks.schedule",
+    "tasks.watch",
+    "tasks.approvals",
+    "tasks.notify",
+)
 
+APPROVALS_TICK_SECONDS = 60
 SCHEDULE_TICK_SECONDS = 60  # cron schedules have one-minute resolution
 WATCH_TICK_SECONDS = 15  # the scan itself is throttled to `watch_interval_seconds`
 BEAT_SCHEDULE = {
     "schedule.tick": {"task": "schedule.tick", "schedule": SCHEDULE_TICK_SECONDS},
+    "approvals.expire": {"task": "approvals.expire", "schedule": APPROVALS_TICK_SECONDS},
     "watch.scan": {"task": "watch.scan", "schedule": WATCH_TICK_SECONDS},
 }
 

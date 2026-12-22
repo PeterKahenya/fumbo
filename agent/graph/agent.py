@@ -15,21 +15,37 @@ from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command, StateSnapshot
 from sqlalchemy import select
 
+from crud.approvals import open_approval, read_decisions
 from crud.rows import SourceSection
 from crud.schema_description import find_drift, load_schema, schema_view
 from graph.checkpoints import open_checkpointer
 from graph.context import RunContext, RunFailedError
-from graph.middleware import ModelCalls, RunLimits, ToolErrors
+from graph.middleware import (
+    ModelCalls,
+    Proposals,
+    RunLimits,
+    ToolErrors,
+    approval_pause,
+    gated_calls,
+)
 from graph.streaming import log_stream
 from runtime import Runtime, unit_of_work
 from sources.load import LoadedSource
 from sources.wrap import SourceWrapper
 from tools.read import describe_table, query_data, search_rows
-from tools.schema import add_column, change_table
+from tools.schema import (
+    add_column,
+    change_column,
+    change_table,
+    create_table,
+    remove_column,
+    remove_table,
+)
 from tools.source import read_source
-from tools.write import insert_row, insert_rows
+from tools.write import delete_rows, insert_row, insert_rows, update_rows
 
 PROMPT = (Path(__file__).parent / "prompts" / "extraction.md").read_text()
 SCHEMA_BUDGET_CHARS = 60_000  # past this, the model gets a list of tables to describe
@@ -43,10 +59,16 @@ TOOLS = [
     describe_table,
     search_rows,
     query_data,
+    create_table,
     change_table,
+    remove_table,
     add_column,
+    change_column,
+    remove_column,
     insert_row,
     insert_rows,
+    update_rows,
+    delete_rows,
 ]
 
 
@@ -58,6 +80,10 @@ def build_agent(
         RunLimits(),
         ModelCalls(),
         ToolErrors(),
+        # After the model answers, these run from the last to the first: calls are
+        # proposed, then the run pauses on them.
+        approval_pause(),
+        Proposals(),
         TodoListMiddleware(),
     ]
     return create_agent(
@@ -70,16 +96,20 @@ def build_agent(
     )
 
 
-def run_agent(runtime: Runtime, run_id: UUID, source: LoadedSource) -> None:
-    """Run the agent until it has finished with the source.
+def run_agent(runtime: Runtime, run_id: UUID, source: LoadedSource) -> bool:
+    """Run the agent until it has finished with the source, or needs an approval.
 
     Progress is saved after every step under the run's id. If there is some already,
-    the agent carries on from it.
+    the agent carries on from it: with the admins' decisions if it was waiting for
+    them, and from its last step if its worker was lost.
 
     Args:
         runtime: The worker's runtime.
         run_id: The run.
         source: The run's source.
+
+    Returns:
+        Whether it finished. If not, its approval was opened and the run now waits.
 
     Raises:
         RunFailedError: If the run reaches a limit, the model can't be used, or the
@@ -97,20 +127,42 @@ def run_agent(runtime: Runtime, run_id: UUID, source: LoadedSource) -> None:
     }
     with open_checkpointer(str(runtime.settings.agent_database_url)) as checkpointer:
         agent = build_agent(runtime.model, checkpointer)
-        started = bool(agent.get_state(config).values)
-        first = None if started else {"messages": [HumanMessage(_first_message(context, source))]}
-        log_stream(
-            runtime,
-            run_id,
-            agent.stream(
-                first,
-                config,
-                context=context,
-                stream_mode=["updates", "messages"],
-                durability="sync",  # a step is saved before the next starts, so none is lost
-            ),
-        )
+        state = agent.get_state(config)
+        decisions = _decisions(context, state)
+        if not (state.interrupts and decisions is None):
+            step: Any = None
+            if not state.values:
+                step = {"messages": [HumanMessage(_first_message(context, source))]}
+            elif state.interrupts:
+                step = Command(resume={"decisions": decisions})
+            log_stream(
+                runtime,
+                run_id,
+                agent.stream(
+                    step,
+                    config,
+                    context=context,
+                    stream_mode=["updates", "messages"],
+                    durability="sync",  # a step is saved before the next starts
+                ),
+            )
+            state = agent.get_state(config)
+        if state.interrupts:
+            # Opened only once the pause is saved, so a quick decision finds it.
+            with unit_of_work(runtime) as work:
+                open_approval(work, run_id, state.interrupts[0].value)
+            return False
     _check_drift(runtime)
+    return True
+
+
+def _decisions(context: RunContext, state: StateSnapshot) -> list[dict[str, Any]] | None:
+    """Return what was decided on the calls a run is paused on; None if nothing yet."""
+    if not state.interrupts:
+        return None
+    waiting = [str(call["id"]) for call in gated_calls(state.values["messages"])]
+    with unit_of_work(context.runtime) as work:
+        return read_decisions(work, context.run_id, waiting)
 
 
 def _tag_suffix(run_id: UUID) -> str:

@@ -8,14 +8,12 @@ from pydantic import Field
 
 from crud import rows as row_store
 from crud.operations import OperationKind
+from crud.previews import frozen_preview
+from crud.rows import RowFilter
 from runtime import Work
-from tools.calls import Call, write_rows_once
+from tools.calls import Call, ReasonArg, SourceSectionArg, write_rows_once
 
 MAX_ROWS_PER_CALL = 1_000
-
-SourceSectionArg = Annotated[
-    int, Field(description="The number of the source section these values came from.")
-]
 
 
 @tool
@@ -44,6 +42,66 @@ def insert_rows(
     If any row is wrong, none is stored and the error says why.
     """
     return _insert(runtime, "insert_rows", table, rows, source_section)
+
+
+@tool
+def update_rows(
+    table: str,
+    filters: Annotated[
+        list[RowFilter], Field(description="Conditions that must all hold; at least one.")
+    ],
+    values: Annotated[dict[str, Any], Field(description="The new values, as {column: value}.")],
+    is_revision: Annotated[
+        bool,
+        Field(
+            description=(
+                "True when the source publishes a new figure for something already stored."
+            )
+        ),
+    ],
+    reason: ReasonArg,
+    source_section: SourceSectionArg,
+    runtime: Call,
+) -> str:
+    """Change values in stored rows. An admin must approve it first.
+
+    Every matching row gets the same `values`. Key columns can't be changed. The rows
+    are fixed when you propose the change: rows added later are never touched.
+    """
+
+    def _write(work: Work, operation_id: UUID) -> dict[str, Any]:
+        preview = frozen_preview(work, operation_id)
+        count = row_store.apply_update(
+            work, runtime.context.run_id, preview, operation_id=operation_id
+        )
+        return {"table_id": str(preview.table_id), "table": table, "updated": count}
+
+    return write_rows_once(runtime, "update_rows", _write)
+
+
+@tool
+def delete_rows(
+    table: str,
+    filters: Annotated[
+        list[RowFilter], Field(description="Conditions that must all hold; at least one.")
+    ],
+    reason: ReasonArg,
+    source_section: SourceSectionArg,
+    runtime: Call,
+) -> str:
+    """Delete stored rows. An admin must approve it first.
+
+    The rows are fixed when you propose the change: rows added later are never touched.
+    """
+
+    def _write(work: Work, operation_id: UUID) -> dict[str, Any]:
+        preview = frozen_preview(work, operation_id)
+        count = row_store.apply_delete(
+            work, runtime.context.run_id, preview, operation_id=operation_id
+        )
+        return {"table_id": str(preview.table_id), "table": table, "deleted": count}
+
+    return write_rows_once(runtime, "delete_rows", _write)
 
 
 def _insert(

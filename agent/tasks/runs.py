@@ -12,9 +12,11 @@ from celery import shared_task
 from pydantic import JsonValue
 from sqlalchemy import and_, exists, func, or_, select, update
 
+from crud.approvals import approval_payload
 from crud.events import append_event
 from crud.locks import lock_dispatch
 from crud.notifications import notify_admins, run_name
+from crud.operations import drop_unfinished_operations
 from crud.runs import ACTIVE_STATUSES
 from crud.summary import build_summary
 from graph.agent import run_agent
@@ -128,14 +130,60 @@ def execute(run_id: str) -> None:
     execute_run(worker_runtime(), UUID(run_id))
 
 
+def resume_run(runtime: Runtime, run_id: UUID) -> bool:
+    """Carry on with a run whose approval was closed.
+
+    Args:
+        runtime: The worker's runtime.
+        run_id: The run.
+
+    Returns:
+        Whether the run was resumed. It isn't if it's not waiting, so a duplicate
+        message does nothing, or if its approval is still open.
+    """
+    with unit_of_work(runtime) as work:
+        runs, approvals = work.tables.runs, work.tables.approvals
+        still_open = select(approvals.c.id).where(
+            approvals.c.run_id == run_id, approvals.c.status == "pending"
+        )
+        task_id: UUID | None = work.connection.scalar(
+            update(runs)
+            .where(
+                runs.c.id == run_id,
+                runs.c.status == "awaiting_approval",
+                ~still_open.exists(),
+            )
+            .values(status="running", heartbeat_at=func.now())
+            .returning(runs.c.task_id)
+        )
+        if task_id is None:
+            return False
+        approval_id = work.connection.scalar(
+            select(approvals.c.id)
+            .where(approvals.c.run_id == run_id)
+            .order_by(approvals.c.id.desc())
+            .limit(1)
+        )
+        if approval_id is not None:
+            append_event(work, run_id, "approval", approval_payload(work, approval_id))
+        append_event(work, run_id, "status", {"status": "running"})
+    with bind_run(run_id, task_id):
+        _work_on(runtime, run_id)
+    return True
+
+
+@shared_task(name="runs.resume")
+def resume(run_id: str) -> None:
+    """Celery task: carry on with a run whose approval was closed."""
+    resume_run(worker_runtime(), UUID(run_id))
+
+
 def _work_on(runtime: Runtime, run_id: UUID) -> None:
-    """Take a running run to its end, whatever that is."""
-    logger.info("Run started")
+    """Take a running run to its end, or to where it waits for an approval."""
     try:
         source = load_source(runtime, run_id)
         unchanged = is_unchanged(runtime, run_id, source)
-        if not unchanged:
-            run_agent(runtime, run_id, source)
+        finished = unchanged or run_agent(runtime, run_id, source)
     except (SourceError, RunFailedError) as e:
         finish_run(runtime, run_id, "failed", reason=str(e))
     except Exception:
@@ -143,7 +191,8 @@ def _work_on(runtime: Runtime, run_id: UUID) -> None:
         finish_run(runtime, run_id, "failed", reason=UNEXPECTED_ERROR)
         raise
     else:
-        finish_run(runtime, run_id, "completed", source_unchanged=unchanged)
+        if finished:
+            finish_run(runtime, run_id, "completed", source_unchanged=unchanged)
 
 
 def finish_run(
@@ -176,6 +225,7 @@ def finish_run(
         )
         if task_id is None:
             return False
+        drop_unfinished_operations(work, run_id)
         summary = build_summary(work, run_id, source_unchanged=source_unchanged)
         work.connection.execute(update(runs).where(runs.c.id == run_id).values(summary=summary))
         append_event(work, run_id, "summary", summary)

@@ -44,6 +44,18 @@ If the description lists only table names, use `describe_table` before you use a
 - Send many rows at once with `insert_rows`.
 - Rows already stored are skipped for you. That is normal and needs nothing from you.
 
+# Revised figures
+
+`insert_rows` never changes what is stored. When it lists `revisions`, the source gives a different figure for something already stored. If the source clearly publishes a newer figure, propose the change with `update_rows` and `is_revision` true. If it is only the same figure rounded or formatted differently, leave it alone. If you can't tell, leave it alone and mention it at the end.
+
+# Changes an admin must approve
+
+Creating or removing a table, changing or removing a column, and updating or deleting rows wait for an admin's decision. Propose them the normal way: call the tool, and the run pauses until someone decides. Give a `reason` that lets a person decide without opening the source.
+
+- Get a table right the first time: every column, its type and its key. Each correction needs another approval.
+- If the change is rejected with feedback, use the feedback. If it is rejected without any, or nobody answers in time, carry on without it and don't propose it again.
+- Never look for another way to make a change that was rejected.
+
 # When a tool refuses
 
 The error says what is wrong. Fix that and try again; don't repeat the same call. If something can't be stored, carry on with the rest and say so at the end.

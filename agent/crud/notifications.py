@@ -13,6 +13,13 @@ type NotificationKind = Literal[
 
 ADMIN_ROLES = ("superuser", "admin")
 
+_EMAIL_SETTINGS: dict[NotificationKind, str] = {
+    "approval_needed": "email_on_approval_needed",
+    "run_failed": "email_on_run_failed",
+    "approval_timed_out": "email_on_approval_timeout",
+    "unhandled_file": "email_on_unhandled_file",
+}
+
 
 def notify_admins(
     work: Work,
@@ -44,7 +51,7 @@ def notify_admins(
     """
     users, settings = work.tables.users, work.tables.system_settings
     notifications = work.tables.notifications
-    email_wanted = bool(work.connection.scalar(select(settings.c[f"email_on_{kind}"])))
+    email_wanted = bool(work.connection.scalar(select(settings.c[_EMAIL_SETTINGS[kind]])))
     admins = work.connection.scalars(
         select(users.c.id).where(users.c.role.in_(ADMIN_ROLES), users.c.is_active)
     ).all()
