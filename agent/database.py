@@ -33,6 +33,7 @@ class ManagementTables:
     row_changes: Table
     approvals: Table
     operations: Table
+    rollbacks: Table
 
 
 @dataclass(frozen=True)

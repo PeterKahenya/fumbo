@@ -30,6 +30,8 @@ CREATE TYPE operation_kind   AS ENUM ('create_table', 'change_table', 'remove_ta
                                       'update_rows', 'delete_rows');
 CREATE TYPE operation_status AS ENUM ('proposed', 'approved', 'rejected', 'timed_out', 'cancelled',
                                       'applied', 'failed');
+CREATE TYPE rollback_status  AS ENUM ('planning', 'awaiting_confirmation', 'cancelled', 'running',
+                                      'completed', 'failed');
 CREATE TYPE notification_kind AS ENUM ('approval_needed', 'run_failed', 'approval_timed_out',
                                        'unhandled_file');
 
@@ -198,6 +200,23 @@ CREATE TABLE operations (
     UNIQUE (run_id, tool_call_id)
 );
 
+-- Rollbacks ---------------------------------------------------------------------------------
+
+CREATE TABLE rollbacks (
+    id           uuid PRIMARY KEY DEFAULT uuidv7(),
+    run_id       uuid NOT NULL REFERENCES runs (id),
+    status       rollback_status NOT NULL DEFAULT 'planning',
+    plan         jsonb,
+    requested_by uuid REFERENCES users (id),
+    requested_at timestamptz NOT NULL DEFAULT now(),
+    confirmed_by uuid REFERENCES users (id),
+    confirmed_at timestamptz,
+    started_at   timestamptz,
+    heartbeat_at timestamptz,
+    finished_at  timestamptz,
+    error        text
+);
+
 -- Notifications -----------------------------------------------------------------------------
 
 CREATE TABLE notifications (
@@ -266,7 +285,7 @@ CREATE TABLE schema_changes (
     inverse_ddl   text NOT NULL,
     archive_ref   text,
     applied_at    timestamptz NOT NULL DEFAULT now(),
-    reverted_by   uuid  -- references rollbacks once rollback arrives (F15)
+    reverted_by   uuid REFERENCES rollbacks (id)
 );
 CREATE INDEX schema_changes_run ON schema_changes (run_id);
 CREATE INDEX schema_changes_table ON schema_changes (table_id);
@@ -283,7 +302,7 @@ CREATE TABLE row_changes (
     before         jsonb NOT NULL,
     after          jsonb,
     changed_at     timestamptz NOT NULL DEFAULT now(),
-    reverted_by    uuid  -- references rollbacks once rollback arrives (F15)
+    reverted_by    uuid REFERENCES rollbacks (id)
 );
 CREATE INDEX row_changes_table_row ON row_changes (table_id, row_id);
 CREATE INDEX row_changes_run ON row_changes (run_id);
@@ -293,7 +312,7 @@ CREATE INDEX row_changes_run ON row_changes (run_id);
 GRANT SELECT (id, email, role, is_active) ON users TO fumbo_agent;
 GRANT SELECT ON system_settings TO fumbo_agent;
 GRANT SELECT, UPDATE (next_run_at, last_run_number) ON tasks TO fumbo_agent;
-GRANT SELECT, INSERT, UPDATE ON files, sources, runs, run_events, notifications, approvals, operations,
+GRANT SELECT, INSERT, UPDATE ON files, sources, runs, run_events, notifications, approvals, operations, rollbacks,
     data_tables, data_columns, schema_changes, row_changes TO fumbo_agent;
 GRANT REFERENCES ON runs TO fumbo_agent;
 

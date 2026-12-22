@@ -11,14 +11,14 @@ from uuid import UUID
 from celery import shared_task
 from celery.exceptions import SoftTimeLimitExceeded
 from pydantic import JsonValue
-from sqlalchemy import and_, exists, func, or_, select, update
+from sqlalchemy import func, select, update
 
 from crud.approvals import approval_payload
 from crud.events import append_event
 from crud.locks import lock_dispatch
 from crud.notifications import notify_admins, run_name
 from crud.operations import drop_unfinished_operations
-from crud.runs import ACTIVE_STATUSES
+from crud.runs import has_active_run, has_running_rollback
 from crud.summary import build_summary
 from graph.agent import run_agent
 from graph.context import (
@@ -43,6 +43,9 @@ logger = logging.getLogger(__name__)
 def dispatch_task(runtime: Runtime, task_id: UUID) -> UUID | None:
     """Start the task's oldest queued run, unless another run of the task is active.
 
+    A rollback that is running counts as an active run. One that was confirmed and
+    waited for its turn goes first.
+
     Dispatches of one task are serialised by an advisory lock, so two at the same
     moment start at most one run. The chosen run is marked dispatched, and
     `runs.execute` is sent once that commits.
@@ -52,23 +55,27 @@ def dispatch_task(runtime: Runtime, task_id: UUID) -> UUID | None:
         task_id: The task whose next run to start.
 
     Returns:
-        The run that was dispatched, or `None` if one is already active or none is queued.
+        The run that was dispatched, or `None` if one is already active, none is queued
+        or a rollback goes first.
     """
     with unit_of_work(runtime) as work:
-        runs = work.tables.runs
+        runs, rollbacks = work.tables.runs, work.tables.rollbacks
         lock_dispatch(work.connection, task_id)
-        active = work.connection.scalar(
-            select(
-                exists().where(
-                    runs.c.task_id == task_id,
-                    or_(
-                        runs.c.status.in_(ACTIVE_STATUSES),
-                        and_(runs.c.status == "queued", runs.c.dispatched_at.is_not(None)),
-                    ),
-                )
+        if has_active_run(work, task_id) or has_running_rollback(work, task_id):
+            return None
+        rollback_id = work.connection.scalar(
+            select(rollbacks.c.id)
+            .join(runs, runs.c.id == rollbacks.c.run_id)
+            .where(
+                runs.c.task_id == task_id,
+                rollbacks.c.status == "awaiting_confirmation",
+                rollbacks.c.confirmed_at.is_not(None),
             )
+            .order_by(rollbacks.c.confirmed_at)
+            .limit(1)
         )
-        if active:
+        if rollback_id is not None:
+            work.send("runs.rollback", str(rollback_id))
             return None
         run_id: UUID | None = work.connection.scalar(
             select(runs.c.id)

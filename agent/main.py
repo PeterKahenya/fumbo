@@ -36,6 +36,7 @@ VISIBILITY_TIMEOUT_SECONDS = 3 * 60 * 60
 
 TASK_MODULES = (
     "tasks.runs",
+    "tasks.rollback",
     "tasks.sweep",
     "tasks.schedule",
     "tasks.watch",

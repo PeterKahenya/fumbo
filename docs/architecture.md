@@ -295,7 +295,8 @@ agent/
 │   ├── locks.py         # advisory locks, one namespace each
 │   ├── structure.py     # applies a structure change: lock, live check, DDL, description, journal; retries on lock timeout
 │   ├── notifications.py # one per active admin; email_wanted copied from the setting
-│   └── rollback.py      # rollback planning and execution
+│   ├── rollback_plan.py # what a rollback can undo, and which later runs stand in the way
+│   └── rollback.py      # undoing it: rows from before-images, inverse DDL, the schema description
 ├── sources/
 │   ├── fetch.py         # web page fetching with SSRF protection
 │   ├── convert.py       # document → sections of Markdown and tables
@@ -1131,7 +1132,7 @@ flowchart TB
     partial["Plan: revert what is free,<br/>list blocked changes and the runs blocking them"]
     confirm{"Admin confirms?"}
     cancel["Rollback cancelled"]
-    exec["runs.rollback: one transaction, newest change first<br/>1) delete rows R inserted<br/>2) restore rows R updated or deleted, from before-images<br/>3) revert structure changes: inverse DDL, restore from data_archive<br/>4) restore the schema description entries"]
+    exec["runs.rollback: one transaction, newest change first, whichever kind it is:<br/>delete rows R inserted;<br/>restore rows R updated or deleted, from before-images;<br/>revert structure changes: inverse DDL, restore from data_archive,<br/>and the schema description entries"]
     done["Run status rolled_back,<br/>rollback written to the run's log"]
 
     req --> plan --> deps
@@ -1146,6 +1147,13 @@ A later run L **blocks** one of R's changes when:
 - L updated or deleted rows that R inserted or updated, so those rows stay as L left them; or
 - L's rows reference rows that R inserted, so those rows stay.
 
+The rules also cover what follows from these:
+- **L must stay undoable.** R's change is blocked if undoing L later would need it: L deleted a row that referred to R's row, or L's inverse DDL uses a name that R gave.
+- **Names and keys that were used again.** R can't bring back a table, column or row if L has since used its name or key for another.
+- **Blocks spread within R.** If one of R's changes stays, so does whatever it needs. The planner repeats its rules until nothing new is blocked.
+
+Undoing in exactly the reverse order of the journal means that each step finds the tables as they were right after the change it undoes, so every constraint holds at every step. Columns are matched by ID, because they may have been renamed. If PostgreSQL refuses a step anyway, or the tables don't match the schema description afterwards, nothing is changed and the rollback fails with the reason.
+
 Later runs that found R's rows already stored and skipped them as duplicates do **not** block the rollback. Those rows are deleted even though the later run's source also contained them. The plan warns about this: it lists later runs whose operations skipped duplicates in tables R inserted into, so the admin can re-run them afterwards (a re-run always processes its source, §5.4).
 
 The plan lists each blocked change and the run that blocks it (spec 10). Rolling back the blocking runs first, newest first, frees them. If some changes stay blocked, the run keeps its status and can be rolled back again once the blockers are gone. It becomes `rolled_back` only when none of its changes are left.
@@ -1154,7 +1162,7 @@ The plan lists each blocked change and the run that blocks it (spec 10). Rolling
 
 **What the run page shows.** While a rollback is planning, waiting for confirmation or running, the run page shows it, with its plan. A rollback that left blocked changes leaves the run's status as it was, and the run is labelled "Partly rolled back". Its page lists what was reverted, what stays, and the run blocking each change, with a link to roll that run back first (spec 10).
 
-Runs that are running or awaiting approval can't be rolled back; completed, failed and cancelled runs can. A rollback waits while any run of the same task is active, and `runs.dispatch` treats a running rollback of the task as an active run. The rollback runs on the agent worker, because only the agent's role may change `data`. It sends a heartbeat to `rollbacks.heartbeat_at`, so `runs.sweep` can spot a lost one.
+Runs that are running or awaiting approval can't be rolled back; completed, failed and cancelled runs can. A rollback waits while any run of the same task is active, and `runs.dispatch` treats a running rollback of the task as an active run. The rollback runs on the agent worker, because only the agent's role may change `data`. It sends a heartbeat to `rollbacks.heartbeat_at`, so `runs.sweep` can spot a lost one and fail it; the lost worker's transaction never committed, so nothing was changed. The service confirms a rollback by setting `confirmed_at` and sending `runs.rollback`, and the status stays `awaiting_confirmation` until the worker starts it. When a run or a rollback of the task ends, `runs.dispatch` starts a confirmed rollback before the next queued run. Planning and running both hold the data store lock, so no run writes meanwhile.
 
 ### 5.11 Failure and cancelling
 

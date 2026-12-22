@@ -11,8 +11,9 @@ from uuid import UUID
 from celery import shared_task
 from sqlalchemy import func, or_, select, update
 
-from crud.runs import ACTIVE_STATUSES
+from crud.runs import ACTIVE_STATUSES, has_active_run, has_running_rollback
 from runtime import Runtime, Work, unit_of_work, worker_runtime
+from tasks.rollback import fail_rollback
 from tasks.runs import finish_run
 
 logger = logging.getLogger(__name__)
@@ -26,8 +27,10 @@ MAX_RECOVERIES = 1
 def sweep(runtime: Runtime) -> None:
     """Recover runs whose worker was lost, and send again whatever got lost on its way."""
     _recover_lost_runs(runtime)
+    _fail_lost_rollbacks(runtime)
     with unit_of_work(runtime) as work:
         _resend_run_tasks(work)
+        _resend_rollback_tasks(work)
         _resend_emails(work)
 
 
@@ -64,6 +67,24 @@ def _recover_lost_runs(runtime: Runtime) -> None:
         else:
             with unit_of_work(runtime) as work:
                 _hand_over(work, run.id)
+
+
+def _fail_lost_rollbacks(runtime: Runtime) -> None:
+    """Fail the rollbacks whose heartbeat stopped. Their transaction went with the worker."""
+    with unit_of_work(runtime) as work:
+        rollbacks = work.tables.rollbacks
+        lost = work.connection.scalars(
+            select(rollbacks.c.id).where(
+                rollbacks.c.status == "running",
+                rollbacks.c.heartbeat_at < func.now() - LOST_AFTER,
+            )
+        ).all()
+    for rollback_id in lost:
+        fail_rollback(
+            runtime,
+            rollback_id,
+            "The worker doing this rollback stopped, so nothing was changed. Try again.",
+        )
 
 
 def _hand_over(work: Work, run_id: UUID) -> None:
@@ -130,6 +151,28 @@ def _resend_run_tasks(work: Work) -> None:
     ):
         for id in work.connection.scalars(query):
             work.send(name, str(id))
+
+
+def _resend_rollback_tasks(work: Work) -> None:
+    rollbacks, runs = work.tables.rollbacks, work.tables.runs
+    long_ago = func.now() - STUCK_AFTER
+    for rollback_id in work.connection.scalars(
+        select(rollbacks.c.id).where(
+            rollbacks.c.status == "planning", rollbacks.c.requested_at < long_ago
+        )
+    ):
+        work.send("runs.plan_rollback", str(rollback_id))
+    confirmed = work.connection.execute(
+        select(rollbacks.c.id, runs.c.task_id)
+        .join(runs, runs.c.id == rollbacks.c.run_id)
+        .where(rollbacks.c.status == "awaiting_confirmation", rollbacks.c.confirmed_at < long_ago)
+    ).all()
+    for rollback in confirmed:
+        # One that waits its turn isn't stuck: `runs.dispatch` sends it.
+        if not (
+            has_active_run(work, rollback.task_id) or has_running_rollback(work, rollback.task_id)
+        ):
+            work.send("runs.rollback", str(rollback.id))
 
 
 def _resend_emails(work: Work) -> None:

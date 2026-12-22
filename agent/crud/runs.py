@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import insert, update
+from sqlalchemy import and_, exists, insert, or_, select, update
 
 from runtime import Work
 
@@ -12,6 +12,9 @@ type RunTrigger = Literal["one_off", "recurring", "file_arrival", "rerun"]
 
 ACTIVE_STATUSES = ("running", "awaiting_approval")
 """With a run that is queued and already dispatched, the states that count as active."""
+
+FINISHED_STATUSES = ("completed", "failed", "cancelled")
+"""The states a run can be rolled back from."""
 
 
 @dataclass(frozen=True)
@@ -57,3 +60,47 @@ def create_run(
         .returning(runs.c.id)
     )
     return NewRun(id=run_id, number=number)
+
+
+def has_active_run(work: Work, task_id: UUID) -> bool:
+    """Tell whether a run of the task is running, waiting for approval or dispatched.
+
+    Args:
+        work: The unit of work, holding the task's dispatch lock.
+        task_id: The task.
+    """
+    runs = work.tables.runs
+    return bool(
+        work.connection.scalar(
+            select(
+                exists().where(
+                    runs.c.task_id == task_id,
+                    or_(
+                        runs.c.status.in_(ACTIVE_STATUSES),
+                        and_(runs.c.status == "queued", runs.c.dispatched_at.is_not(None)),
+                    ),
+                )
+            )
+        )
+    )
+
+
+def has_running_rollback(work: Work, task_id: UUID) -> bool:
+    """Tell whether a run of the task is being rolled back.
+
+    Args:
+        work: The unit of work, holding the task's dispatch lock.
+        task_id: The task.
+    """
+    runs, rollbacks = work.tables.runs, work.tables.rollbacks
+    return bool(
+        work.connection.scalar(
+            select(
+                exists().where(
+                    rollbacks.c.run_id == runs.c.id,
+                    runs.c.task_id == task_id,
+                    rollbacks.c.status == "running",
+                )
+            )
+        )
+    )

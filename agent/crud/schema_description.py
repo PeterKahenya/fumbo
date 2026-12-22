@@ -6,15 +6,18 @@ the context budget, as a list of tables it can describe one at a time.
 """
 
 import json
+from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
 
+import jsonpatch
 from sqlalchemy import Connection, func, insert, select, text, update
 
 from crud.ddl import default_sql_type
 from database import ManagementTables
 from runtime import Work
 from schema.description import ColumnSchema, Reference, Schema, TableSchema
+from schema.operations import ColumnSpec
 
 SYSTEM_COLUMNS = ("_row_id", "_run_id", "_source_section", "_inserted_at")
 
@@ -283,6 +286,138 @@ def save_table(
             ids[column.name] = column.id
     _refresh_search_vector(work, table_id)
     return table_id, ids
+
+
+def restore_description(
+    work: Work,
+    change: str,
+    table_id: UUID,
+    column_id: UUID | None,
+    inverse_patch: list[dict[str, Any]],
+) -> None:
+    """Put the schema description back as it was before one structure change.
+
+    Tables and columns keep their ids, so whatever refers to them, such as a
+    dashboard, finds them again.
+
+    Args:
+        work: The unit of work that undoes the change.
+        change: The change undone: `create_table`, `change_column` and so on.
+        table_id: The table it changed.
+        column_id: The column it changed, if it was a change to one column.
+        inverse_patch: The journaled patch from the description after the change to
+            the one before.
+    """
+    data_tables, data_columns = work.tables.data_tables, work.tables.data_columns
+    connection = work.connection
+    the_table, the_column = data_tables.c.id == table_id, data_columns.c.id == column_id
+    match change:
+        case "create_table":
+            connection.execute(update(data_tables).where(the_table).values(removed_at=func.now()))
+            connection.execute(
+                update(data_columns)
+                .where(data_columns.c.table_id == table_id, data_columns.c.removed_at.is_(None))
+                .values(removed_at=func.now())
+            )
+        case "remove_table":
+            # Its last columns were removed at the same moment as the table itself.
+            removed_at = connection.scalar(select(data_tables.c.removed_at).where(the_table))
+            connection.execute(
+                update(data_columns)
+                .where(data_columns.c.table_id == table_id, data_columns.c.removed_at == removed_at)
+                .values(removed_at=None)
+            )
+            connection.execute(update(data_tables).where(the_table).values(removed_at=None))
+        case "add_column":
+            connection.execute(update(data_columns).where(the_column).values(removed_at=func.now()))
+        case "remove_column":
+            connection.execute(update(data_columns).where(the_column).values(removed_at=None))
+        case "change_table" | "change_column":
+            _restore_wording(work, table_id, column_id, inverse_patch)
+    _refresh_search_vector(work, table_id)
+
+
+def _restore_wording(
+    work: Work, table_id: UUID, column_id: UUID | None, inverse_patch: list[dict[str, Any]]
+) -> None:
+    """Restore a changed table or column from the description the inverse patch gives.
+
+    A rename's patch also changes the references of other tables. Those are stored by
+    id and need nothing, and the other tables may be gone, so only the part about the
+    changed table or column itself is applied.
+    """
+    schema = load_schema(work.connection, work.tables)
+    now = next(t for t in schema.values() if t.id == table_id)
+    data_tables, data_columns = work.tables.data_tables, work.tables.data_columns
+    tables = {now.name: render_table(now)}
+    if column_id is None:
+        name, table = _before(tables, now.name, inverse_patch, "/properties/")
+        work.connection.execute(
+            update(data_tables)
+            .where(data_tables.c.id == table_id)
+            .values(
+                name=name,
+                title=table["title"],
+                description=table["description"],
+                updated_at=func.now(),
+            )
+        )
+        return
+    column = next(c.name for c in now.columns if c.id == column_id)
+    columns = tables[now.name]["items"]["properties"]
+    name, rendered = _before(
+        columns, column, inverse_patch, f"/properties/{now.name}/items/properties/"
+    )
+    spec = ColumnSpec.model_validate(rendered)
+    named = spec.references
+    reference = Reference(named.table, named.column) if named is not None else None
+    work.connection.execute(
+        update(data_columns)
+        .where(data_columns.c.id == column_id)
+        .values(
+            name=name,
+            title=spec.title,
+            description=spec.description,
+            json_type=spec.type,
+            format=spec.format,
+            sql_type=spec.sql_type or default_sql_type(spec.type, spec.format),
+            nullable=spec.nullable and not spec.primary_key,
+            is_primary_key=spec.primary_key,
+            references_column_id=_column_id(work, reference),
+        )
+    )
+
+
+def _before(
+    things: Mapping[str, Any], name: str, inverse_patch: list[dict[str, Any]], under: str
+) -> tuple[str, dict[str, Any]]:
+    """Return a table's or column's name and description before a change.
+
+    Args:
+        things: The tables, or a table's columns, as they are now.
+        name: The changed one's name now.
+        inverse_patch: The journaled patch.
+        under: The path in the patch that the things are at.
+    """
+    given = {
+        step[end].removeprefix(under).split("/")[0]
+        for step in inverse_patch
+        for end in ("path", "from")
+        if step.get(end, "").startswith(under)
+        and (step["op"] in ("add", "move") and "/" not in step[end].removeprefix(under))
+    }
+    before = next(iter(given - {name}), name)  # another name only if the change renamed it
+    own = [
+        {
+            end: step[end].removeprefix(under.rstrip("/")) if end in ("path", "from") else step[end]
+            for end in step
+        }
+        for step in inverse_patch
+        if step["path"].startswith(under)
+        and step["path"].removeprefix(under).split("/")[0] in (name, before)
+    ]
+    result = jsonpatch.apply_patch({name: things[name]}, own)
+    return before, result[before]
 
 
 def _column_id(work: Work, reference: Reference | None) -> UUID | None:
