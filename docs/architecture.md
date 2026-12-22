@@ -287,7 +287,8 @@ agent/
 ├── sources/
 │   ├── fetch.py         # web page fetching with SSRF protection
 │   ├── convert.py       # document → sections of Markdown and tables
-│   └── snapshot.py      # content-addressed snapshots of everything a run reads
+│   ├── snapshot.py      # content-addressed snapshots of everything a run reads, and their converted sections
+│   └── wrap.py          # wraps source text in the run's own tag and escapes look-alikes
 ├── utils.py             # identifier checks and quoting, the SQL check (§6.3), hashing
 ├── evals/               # agreed sample sources and expected results (spec prerequisite 6)
 ├── tests/
@@ -821,6 +822,7 @@ Every value can be traced to its run and source (spec 10):
 - **Value → part of the source.** The same row or `row_changes` entry names the section of the run's source (`_source_section` or `source_section`), and `sources.sections` gives its title and pages.
 - **Run → source.** `runs.source_id` → `sources`: the file path or URL, `sha256`, the time it was retrieved, and a snapshot.
 - **Snapshots** are content-addressed (`snapshots/<sha256>`) and never change, so an audit can open exactly what the agent read (`GET /api/sources/{id}/snapshot`, admins only).
+- **Converted sections** are kept beside the snapshot (`snapshots/<sha256>.sections.json`) and never replaced either. A resumed run and `read_source` use them instead of converting again, and a section number keeps meaning the same text even if the converter changes later.
 - `GET /api/data/{table_id}/rows/{row_id}/provenance?column=…` returns the run (its ID, task, number and time), the source, and the section with its pages. It is open to anyone who can see the table, so every user sees the source, where in it the value was, and the run (spec 10). Admins also get a link to the run's page, because `/runs` is admin-only, and any revision of the value that is waiting for approval, with a link to it.
 
 ---
@@ -991,7 +993,7 @@ flowchart TB
 
 **Models** are configured as `provider:model` strings: `EXTRACTION_MODEL` for the agent, `ASSISTANT_MODEL` for the assistant. Switching provider is a configuration change.
 
-**Sources** are read before the first model call. Files come from an upload, a fixed path, or the watched location. Every path is resolved inside the files root, and the service rejects a `source_path` outside it when the task is saved. Web pages are fetched with httpx. A document given by URL, such as a PDF, is a web-page task: the fetched content is converted according to its type. The content is snapshotted (§4.5), then converted: CSV and Excel are read directly, and everything else goes through docling into Markdown sections with tables kept as tables. docling records the page of every element, so each section keeps its title and the pages it covers, stored in `sources.sections`. Web pages, CSV and Excel files have sections but no pages; the interface then counts sections instead of pages.
+**Sources** are read before the first model call. Files come from an upload, a fixed path, or the watched location. Every path is resolved inside the files root, and the service rejects a `source_path` outside it when the task is saved. Web pages are fetched with httpx. A document given by URL, such as a PDF, is a web-page task: the fetched content is converted according to its type. The content is snapshotted (§4.5), then converted: CSV and Excel are read directly, and everything else goes through docling into Markdown sections with tables kept as tables. docling records the page of every element, so each section keeps its title and the pages it covers, stored in `sources.sections`. A section over 40,000 characters is split into parts, a table's parts each repeating its header, so every section fits a tool result. Web pages, CSV and Excel files have sections but no pages; the interface then counts sections instead of pages.
 
 If a scheduled or file-arrival run finds the same source content (same `sha256`) that this task has already processed in a completed run, it completes straight away with "source unchanged" and makes no model calls. A re-run always processes the source.
 
