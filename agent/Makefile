@@ -30,7 +30,7 @@ typecheck: ## Type-check with mypy (strict)
 	$(UV) mypy .
 
 # The modules that keep the data store and the network safe need a higher floor.
-SAFETY_MODULES := crud/ddl.py,crud/structure.py,schema/operations.py
+SAFETY_MODULES := crud/ddl.py,crud/structure.py,crud/rows.py,schema/operations.py,utils.py
 
 test: ## Run the tests, failing below 85% coverage overall or 95% on the safety modules
 	$(UV) pytest --cov

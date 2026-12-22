@@ -30,6 +30,7 @@ class ManagementTables:
     data_tables: Table
     data_columns: Table
     schema_changes: Table
+    row_changes: Table
 
 
 @dataclass(frozen=True)

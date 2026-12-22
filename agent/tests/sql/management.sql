@@ -23,6 +23,7 @@ CREATE TYPE run_status       AS ENUM ('queued', 'running', 'awaiting_approval', 
                                       'failed', 'rolled_back', 'cancelled');
 CREATE TYPE run_event_type   AS ENUM ('status', 'message', 'tool_call', 'tool_result', 'plan',
                                       'values', 'approval', 'error', 'summary', 'rollback');
+CREATE TYPE row_change_kind  AS ENUM ('update', 'delete');
 CREATE TYPE notification_kind AS ENUM ('approval_needed', 'run_failed', 'approval_timed_out',
                                        'unhandled_file');
 
@@ -229,13 +230,30 @@ CREATE TABLE schema_changes (
 CREATE INDEX schema_changes_run ON schema_changes (run_id);
 CREATE INDEX schema_changes_table ON schema_changes (table_id);
 
+CREATE TABLE row_changes (
+    id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    run_id         uuid NOT NULL REFERENCES runs (id),
+    operation_id   uuid,  -- references operations once the agent's approvals arrive (F12)
+    table_id       uuid NOT NULL REFERENCES data_tables (id),
+    row_id         bigint NOT NULL,
+    kind           row_change_kind NOT NULL,
+    is_revision    boolean NOT NULL DEFAULT false,
+    source_section integer,
+    before         jsonb NOT NULL,
+    after          jsonb,
+    changed_at     timestamptz NOT NULL DEFAULT now(),
+    reverted_by    uuid  -- references rollbacks once rollback arrives (F15)
+);
+CREATE INDEX row_changes_table_row ON row_changes (table_id, row_id);
+CREATE INDEX row_changes_run ON row_changes (run_id);
+
 -- The agent's grants (architecture §4.1) ----------------------------------------------------
 
 GRANT SELECT (id, email, role, is_active) ON users TO fumbo_agent;
 GRANT SELECT ON system_settings TO fumbo_agent;
 GRANT SELECT, UPDATE (next_run_at, last_run_number) ON tasks TO fumbo_agent;
 GRANT SELECT, INSERT, UPDATE ON files, sources, runs, run_events, notifications,
-    data_tables, data_columns, schema_changes TO fumbo_agent;
+    data_tables, data_columns, schema_changes, row_changes TO fumbo_agent;
 GRANT REFERENCES ON runs TO fumbo_agent;
 
 RESET search_path;
