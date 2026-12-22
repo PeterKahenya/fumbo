@@ -5,6 +5,8 @@ Models are named `provider:model`, so switching provider is a change of setting.
 message and tool calls the model should return, played back in order.
 """
 
+import json
+import re
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
@@ -12,9 +14,8 @@ from typing import Any
 from langchain.chat_models import init_chat_model
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel, LanguageModelInput
-from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langchain_core.messages import AIMessage, BaseMessage
-from langchain_core.outputs import ChatResult
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.runnables import Runnable
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, JsonValue, ValidationError
@@ -24,6 +25,9 @@ from config import ConfigurationError, Environment
 FAKE_PROVIDER = "fake"
 MODEL_TIMEOUT_SECONDS = 300  # a long section of a document can take minutes to answer
 MODEL_MAX_RETRIES = 3  # rides out brief provider outages without stalling a run for long
+
+# OpenAI's reasoning models only combine reasoning with tools on the Responses API.
+_PROVIDER_OPTIONS: dict[str, dict[str, Any]] = {"openai": {"use_responses_api": True}}
 
 
 def make_model(spec: str, environment: Environment) -> BaseChatModel:
@@ -59,6 +63,7 @@ def make_model(spec: str, environment: Environment) -> BaseChatModel:
             model_provider=provider,
             timeout=MODEL_TIMEOUT_SECONDS,
             max_retries=MODEL_MAX_RETRIES,
+            **_PROVIDER_OPTIONS.get(provider, {}),
         )
     except ImportError as e:
         raise ConfigurationError(
@@ -89,6 +94,8 @@ class ScriptedTurn(BaseModel):
 
     content: str = ""
     tool_calls: list[ScriptedToolCall] = []
+    tokens: int = 0
+    """How many tokens the turn is counted as using."""
 
 
 class Script(BaseModel):
@@ -97,11 +104,20 @@ class Script(BaseModel):
     turns: list[ScriptedTurn]
 
 
-class ScriptedChatModel(GenericFakeChatModel):
+class ScriptedChatModel(BaseChatModel):
     """A fake chat model that plays back scripted turns and accepts bound tools.
 
-    The tools are ignored: the script already says which tools the model calls.
+    It answers with the turn the conversation has reached, counting the answers
+    already in it. It keeps no state of its own, so a run resumed in another process
+    carries on where its script was. The tools are ignored: the script already says
+    which tools the model calls.
     """
+
+    script: Script
+
+    @property
+    def _llm_type(self) -> str:
+        return "scripted"
 
     def bind_tools(
         self,
@@ -120,10 +136,53 @@ class ScriptedChatModel(GenericFakeChatModel):
         run_manager: CallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> ChatResult:
-        try:
-            return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
-        except StopIteration as e:
-            raise RuntimeError("The scripted model has no turns left.") from e
+        reached = sum(isinstance(message, AIMessage) for message in messages)
+        if reached >= len(self.script.turns):
+            raise RuntimeError("The scripted model has no turns left.")
+        turn = self.script.turns[reached]
+        answer = AIMessage(
+            content=turn.content,
+            tool_calls=[
+                {"id": call.id, "name": call.name, "args": call.args, "type": "tool_call"}
+                for call in turn.tool_calls
+            ],
+            usage_metadata={
+                "input_tokens": 0,
+                "output_tokens": turn.tokens,
+                "total_tokens": turn.tokens,
+            },
+        )
+        return ChatResult(generations=[ChatGeneration(message=answer)])
+
+    def _stream(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> Iterator[ChatGenerationChunk]:
+        """Stream the turn word by word, as a provider does, then its tool calls."""
+        answer = self._generate(messages).generations[0].message
+        assert isinstance(answer, AIMessage)  # noqa: S101 - narrows the type for mypy
+        for word in re.findall(r"\S+\s*|\s+", answer.text):
+            yield ChatGenerationChunk(message=AIMessageChunk(content=word))
+        yield ChatGenerationChunk(
+            message=AIMessageChunk(
+                content="",
+                tool_call_chunks=[
+                    {
+                        "id": call["id"],
+                        "name": call["name"],
+                        "args": json.dumps(call["args"]),
+                        "index": index,
+                        "type": "tool_call_chunk",
+                    }
+                    for index, call in enumerate(answer.tool_calls)
+                ],
+                usage_metadata=answer.usage_metadata,
+                chunk_position="last",
+            )
+        )
 
 
 def _scripted_model(path: Path) -> ScriptedChatModel:
@@ -131,15 +190,4 @@ def _scripted_model(path: Path) -> ScriptedChatModel:
         script = Script.model_validate_json(path.read_text())
     except (OSError, ValidationError) as e:
         raise ConfigurationError(f"The model script {str(path)!r} can't be read: {e}") from e
-    return ScriptedChatModel(messages=_messages(script))
-
-
-def _messages(script: Script) -> Iterator[AIMessage]:
-    for turn in script.turns:
-        yield AIMessage(
-            content=turn.content,
-            tool_calls=[
-                {"id": call.id, "name": call.name, "args": call.args, "type": "tool_call"}
-                for call in turn.tool_calls
-            ],
-        )
+    return ScriptedChatModel(script=script)

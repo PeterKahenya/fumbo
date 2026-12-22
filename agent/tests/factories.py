@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 from psycopg import sql
 
-from tests.conftest import Connection
+from tests.conftest import RATES_URL, Connection
 
 
 def insert_row(postgresql: Connection, table: str, values: dict[str, Any]) -> UUID:
@@ -26,7 +26,7 @@ def insert_task(postgresql: Connection, **overrides: Any) -> UUID:
     values: dict[str, Any] = {
         "name": f"Task {uuid4().hex[:8]}",
         "source": "web_page",
-        "source_url": "https://example.com/rates",
+        "source_url": RATES_URL,
         "trigger": "one_off",
     }
     return insert_row(postgresql, "tasks", values | overrides)

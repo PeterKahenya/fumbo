@@ -5,16 +5,24 @@ and those functions are what the tests call.
 """
 
 import logging
+from typing import Literal
 from uuid import UUID
 
 from celery import shared_task
+from pydantic import JsonValue
 from sqlalchemy import and_, exists, func, or_, select, update
 
 from crud.events import append_event
 from crud.locks import lock_dispatch
+from crud.notifications import notify_admins, run_name
 from crud.runs import ACTIVE_STATUSES
+from crud.summary import build_summary
+from graph.agent import run_agent
+from graph.context import RunFailedError
 from logs import bind_run
 from runtime import Runtime, unit_of_work, worker_runtime
+from sources import SourceError
+from sources.load import is_unchanged, load_source
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +84,10 @@ def dispatch(task_id: str) -> None:
 
 # --- Execute -------------------------------------------------------------------------------
 
+UNEXPECTED_ERROR = (
+    "Fumbo stopped because of an unexpected error. The details are in the worker's log."
+)
+
 
 def execute_run(runtime: Runtime, run_id: UUID) -> bool:
     """Run a dispatched run from start to finish, then dispatch its task again.
@@ -105,19 +117,8 @@ def execute_run(runtime: Runtime, run_id: UUID) -> bool:
         if task_id is None:
             return False
         append_event(work, run_id, "status", {"status": "running"})
-
     with bind_run(run_id, task_id):
-        logger.info("Run started")
-        with unit_of_work(runtime) as work:
-            runs = work.tables.runs
-            work.connection.execute(
-                update(runs)
-                .where(runs.c.id == run_id, runs.c.status == "running")
-                .values(status="completed", finished_at=func.now())
-            )
-            append_event(work, run_id, "status", {"status": "completed"})
-            work.send("runs.dispatch", str(task_id))
-        logger.info("Run completed")
+        _work_on(runtime, run_id)
     return True
 
 
@@ -125,3 +126,71 @@ def execute_run(runtime: Runtime, run_id: UUID) -> bool:
 def execute(run_id: str) -> None:
     """Celery task: execute a dispatched run."""
     execute_run(worker_runtime(), UUID(run_id))
+
+
+def _work_on(runtime: Runtime, run_id: UUID) -> None:
+    """Take a running run to its end, whatever that is."""
+    logger.info("Run started")
+    try:
+        source = load_source(runtime, run_id)
+        unchanged = is_unchanged(runtime, run_id, source)
+        if not unchanged:
+            run_agent(runtime, run_id, source)
+    except (SourceError, RunFailedError) as e:
+        finish_run(runtime, run_id, "failed", reason=str(e))
+    except Exception:
+        # Recorded so the run doesn't stay "running", then raised for Celery to log.
+        finish_run(runtime, run_id, "failed", reason=UNEXPECTED_ERROR)
+        raise
+    else:
+        finish_run(runtime, run_id, "completed", source_unchanged=unchanged)
+
+
+def finish_run(
+    runtime: Runtime,
+    run_id: UUID,
+    status: Literal["completed", "failed", "cancelled"],
+    *,
+    reason: str | None = None,
+    source_unchanged: bool = False,
+) -> bool:
+    """End a running run: its summary, status and events, and the task's next run.
+
+    Args:
+        runtime: The worker's runtime.
+        run_id: The run.
+        status: How it ended.
+        reason: For a failed run, why, in plain words.
+        source_unchanged: Whether it stopped because its source hadn't changed.
+
+    Returns:
+        Whether the run was still running, and so was ended.
+    """
+    with unit_of_work(runtime) as work:
+        runs = work.tables.runs
+        task_id = work.connection.scalar(
+            update(runs)
+            .where(runs.c.id == run_id, runs.c.status == "running")
+            .values(status=status, error=reason, finished_at=func.now())
+            .returning(runs.c.task_id)
+        )
+        if task_id is None:
+            return False
+        summary = build_summary(work, run_id, source_unchanged=source_unchanged)
+        work.connection.execute(update(runs).where(runs.c.id == run_id).values(summary=summary))
+        append_event(work, run_id, "summary", summary)
+        payload: dict[str, JsonValue] = {"status": status}
+        if reason is not None:
+            payload["reason"] = reason
+        append_event(work, run_id, "status", payload)
+        if status == "failed":
+            notify_admins(
+                work,
+                "run_failed",
+                title=f"{run_name(work, run_id)} failed",
+                body=reason or "",
+                run_id=run_id,
+            )
+        work.send("runs.dispatch", str(task_id))
+    logger.info("Run %s", status)
+    return True

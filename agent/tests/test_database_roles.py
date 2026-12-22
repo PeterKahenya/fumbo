@@ -120,7 +120,9 @@ def test_the_reader_cannot_read_the_agents_other_schemas(
     connect_as: ConnectAs, schema: str, table: str
 ) -> None:
     connect_as("fumbo_agent").execute(
-        psycopg.sql.SQL("CREATE TABLE {} (x int)").format(psycopg.sql.Identifier(schema, table))
+        psycopg.sql.SQL("CREATE TABLE IF NOT EXISTS {} (x int)").format(
+            psycopg.sql.Identifier(schema, table)
+        )
     )
     reader = connect_as("fumbo_reader")
 

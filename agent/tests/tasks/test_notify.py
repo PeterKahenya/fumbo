@@ -12,7 +12,7 @@ from runtime import Runtime, unit_of_work
 from tasks.notify import email, email_notifications
 from tests.conftest import TEST_ENVIRONMENT, Connection
 from tests.doubles import RecordingMailer
-from tests.factories import insert_run, insert_task, insert_user
+from tests.factories import insert_row, insert_run, insert_task, insert_user
 
 MAILPIT_API = "http://localhost:8025/api/v1"
 MAILPIT_DEADLINE_SECONDS = 5
@@ -52,7 +52,11 @@ def test_an_approval_notification_links_to_the_approval(
 ) -> None:
     insert_user(postgresql, "ada@example.com", "admin")
     run_id = insert_run(postgresql, insert_task(postgresql))
-    approval_id = UUID("0193d6a0-0000-7000-8000-000000000001")
+    approval_id = insert_row(
+        postgresql,
+        "approvals",
+        {"run_id": run_id, "interrupt": "{}", "expires_at": "2026-12-18T16:30:00Z"},
+    )
     ids = _notify(runtime, run_id=run_id, approval_id=approval_id)
 
     email_notifications(runtime, ids)

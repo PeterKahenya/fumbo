@@ -54,7 +54,7 @@ def change_structure(
     run_id: UUID,
     operation: Operation,
     *,
-    operation_id: UUID | None = None,
+    claim: Callable[[Work], UUID] | None = None,
     on_applied: Callable[[Work, StructureResult], None] | None = None,
 ) -> StructureResult:
     """Apply a structure operation, retrying if a table lock is held elsewhere.
@@ -63,7 +63,9 @@ def change_structure(
         runtime: The worker's runtime.
         run_id: The run making the change; it's journaled and stamped on new tables.
         operation: The validated operation.
-        operation_id: The `operations` row the change belongs to, if any.
+        claim: Called first inside the transaction, to record or claim the `operations`
+            row the change belongs to; it returns the row's id. If it raises, nothing
+            is changed.
         on_applied: Called inside the same transaction once the change is applied,
             for work that must commit or fail with it.
 
@@ -77,6 +79,7 @@ def change_structure(
     for attempt in range(DDL_LOCK_ATTEMPTS):
         try:
             with unit_of_work(runtime) as work:
+                operation_id = claim(work) if claim is not None else None
                 result = _apply(work, run_id, operation, operation_id)
                 if on_applied is not None:
                     on_applied(work, result)

@@ -24,6 +24,12 @@ CREATE TYPE run_status       AS ENUM ('queued', 'running', 'awaiting_approval', 
 CREATE TYPE run_event_type   AS ENUM ('status', 'message', 'tool_call', 'tool_result', 'plan',
                                       'values', 'approval', 'error', 'summary', 'rollback');
 CREATE TYPE row_change_kind  AS ENUM ('update', 'delete');
+CREATE TYPE approval_status  AS ENUM ('pending', 'decided', 'timed_out', 'cancelled');
+CREATE TYPE operation_kind   AS ENUM ('create_table', 'change_table', 'remove_table', 'add_column',
+                                      'change_column', 'remove_column', 'insert_row', 'insert_rows',
+                                      'update_rows', 'delete_rows');
+CREATE TYPE operation_status AS ENUM ('proposed', 'approved', 'rejected', 'timed_out', 'cancelled',
+                                      'applied', 'failed');
 CREATE TYPE notification_kind AS ENUM ('approval_needed', 'run_failed', 'approval_timed_out',
                                        'unhandled_file');
 
@@ -157,6 +163,41 @@ CREATE TABLE run_events (
     UNIQUE (run_id, seq)
 );
 
+-- Approvals and operations ------------------------------------------------------------------
+
+CREATE TABLE approvals (
+    id           uuid PRIMARY KEY DEFAULT uuidv7(),
+    run_id       uuid NOT NULL REFERENCES runs (id),
+    status       approval_status NOT NULL DEFAULT 'pending',
+    interrupt    jsonb NOT NULL,
+    requested_at timestamptz NOT NULL DEFAULT now(),
+    expires_at   timestamptz NOT NULL,
+    resolved_at  timestamptz
+);
+CREATE INDEX approvals_status_expires_at ON approvals (status, expires_at);
+
+CREATE TABLE operations (
+    id           uuid PRIMARY KEY DEFAULT uuidv7(),
+    run_id       uuid NOT NULL REFERENCES runs (id),
+    approval_id  uuid REFERENCES approvals (id),
+    seq          integer NOT NULL,
+    tool_call_id text NOT NULL,
+    kind         operation_kind NOT NULL,
+    args         jsonb NOT NULL,
+    args_digest  text NOT NULL,
+    preview      jsonb,
+    target_rows  jsonb,
+    status       operation_status NOT NULL,
+    decided_by   uuid REFERENCES users (id),
+    decided_at   timestamptz,
+    feedback     text,
+    result       jsonb,
+    error        text,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    applied_at   timestamptz,
+    UNIQUE (run_id, tool_call_id)
+);
+
 -- Notifications -----------------------------------------------------------------------------
 
 CREATE TABLE notifications (
@@ -166,7 +207,7 @@ CREATE TABLE notifications (
     title        text NOT NULL,
     body         text NOT NULL DEFAULT '',
     run_id       uuid REFERENCES runs (id),
-    approval_id  uuid,  -- references approvals once the agent's approvals arrive (F12)
+    approval_id  uuid REFERENCES approvals (id),
     file_id      uuid REFERENCES files (id),
     email_wanted boolean NOT NULL,
     emailed_at   timestamptz,
@@ -215,7 +256,7 @@ CREATE UNIQUE INDEX data_columns_name_unique ON data_columns (table_id, name) WH
 CREATE TABLE schema_changes (
     id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     run_id        uuid NOT NULL REFERENCES runs (id),
-    operation_id  uuid,  -- references operations once the agent's approvals arrive (F12)
+    operation_id  uuid REFERENCES operations (id),
     table_id      uuid NOT NULL REFERENCES data_tables (id),
     column_id     uuid REFERENCES data_columns (id),
     change        text NOT NULL,
@@ -233,7 +274,7 @@ CREATE INDEX schema_changes_table ON schema_changes (table_id);
 CREATE TABLE row_changes (
     id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     run_id         uuid NOT NULL REFERENCES runs (id),
-    operation_id   uuid,  -- references operations once the agent's approvals arrive (F12)
+    operation_id   uuid REFERENCES operations (id),
     table_id       uuid NOT NULL REFERENCES data_tables (id),
     row_id         bigint NOT NULL,
     kind           row_change_kind NOT NULL,
@@ -252,7 +293,7 @@ CREATE INDEX row_changes_run ON row_changes (run_id);
 GRANT SELECT (id, email, role, is_active) ON users TO fumbo_agent;
 GRANT SELECT ON system_settings TO fumbo_agent;
 GRANT SELECT, UPDATE (next_run_at, last_run_number) ON tasks TO fumbo_agent;
-GRANT SELECT, INSERT, UPDATE ON files, sources, runs, run_events, notifications,
+GRANT SELECT, INSERT, UPDATE ON files, sources, runs, run_events, notifications, approvals, operations,
     data_tables, data_columns, schema_changes, row_changes TO fumbo_agent;
 GRANT REFERENCES ON runs TO fumbo_agent;
 

@@ -6,6 +6,7 @@ from sqlalchemy import Connection, func, literal, select
 
 DISPATCH_NAMESPACE = 1  # serialises dispatches of one task (§5.3)
 DATA_STORE_NAMESPACE = 2  # structure changes exclusive, row writes shared (§5.3)
+CHECKPOINTS_NAMESPACE = 3  # setting up the checkpoint tables
 DATA_STORE_KEY = 0
 
 

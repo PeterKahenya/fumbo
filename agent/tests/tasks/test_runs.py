@@ -120,24 +120,6 @@ def test_a_dispatched_run_goes_from_running_to_completed(
     assert _status(postgresql, run_id) == ("completed", True, True, True)
 
 
-def test_executing_a_run_logs_its_status_changes_in_order(
-    postgresql: Connection, runtime: Runtime
-) -> None:
-    task_id = insert_task(postgresql)
-    run_id = insert_run(postgresql, task_id, dispatched_at="2026-12-18T10:00:00Z")
-
-    execute_run(runtime, run_id)
-
-    events = postgresql.execute(
-        "SELECT seq, type, payload FROM management.run_events WHERE run_id = %s ORDER BY seq",
-        [run_id],
-    ).fetchall()
-    assert events == [
-        (1, "status", {"status": "running"}),
-        (2, "status", {"status": "completed"}),
-    ]
-
-
 def test_a_finished_run_dispatches_its_task_again(
     postgresql: Connection, runtime: Runtime, sender: RecordingSender
 ) -> None:
@@ -197,6 +179,8 @@ def test_a_redelivered_execute_never_runs_a_run_twice(
     assert execute_run(runtime, run_id) is False
 
     count = postgresql.execute(
-        "SELECT count(*) FROM management.run_events WHERE run_id = %s", [run_id]
+        "SELECT count(*) FROM management.run_events "
+        "WHERE run_id = %s AND payload ->> 'status' = 'running'",
+        [run_id],
     ).fetchone()
-    assert count == (2,)
+    assert count == (1,)

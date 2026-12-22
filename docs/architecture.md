@@ -268,10 +268,13 @@ agent/
 ├── graph/               # the extraction agent itself
 │   ├── agent.py         # create_agent(...) with model, tools, middleware, checkpointer
 │   ├── model.py         # provider:model string → chat model; fake:<path> plays a scripted model
-│   ├── middleware.py    # cancel check, approval guard, operation journaling, plan events, tool errors → messages
+│   ├── middleware.py    # turn and token limits, cancel check, approvals, tool errors → messages
+│   ├── checkpoints.py   # the PostgreSQL checkpointer and its set-up
+│   ├── context.py       # what tools and middleware know about their run
 │   ├── streaming.py     # agent stream → run_events + Redis pub/sub
 │   └── prompts/extraction.md
 ├── tools/               # the tools the model can call (§5.5)
+│   ├── calls.py         # writing once per tool call, and answers that fit
 │   ├── source.py  schema.py  read.py  write.py
 ├── crud/                # everything that touches the data store
 │   ├── schema_description.py  # read, write, render as JSON Schema, drift check
@@ -279,6 +282,8 @@ agent/
 │   ├── rows.py          # insert / update / delete with duplicate and revision detection
 │   ├── journal.py       # schema_changes and row_changes
 │   ├── runs.py          # creating and numbering runs
+│   ├── operations.py    # the operations row behind every write
+│   ├── summary.py       # the run summary, from operations and the journal
 │   ├── events.py        # run_events with gap-free seq, published after commit
 │   ├── locks.py         # advisory locks, one namespace each
 │   ├── structure.py     # applies a structure change: lock, live check, DDL, description, journal; retries on lock timeout
@@ -288,6 +293,7 @@ agent/
 │   ├── fetch.py         # web page fetching with SSRF protection
 │   ├── convert.py       # document → sections of Markdown and tables
 │   ├── snapshot.py      # content-addressed snapshots of everything a run reads, and their converted sections
+│   ├── load.py          # a run's source: read, snapshot, convert, record; is it unchanged?
 │   └── wrap.py          # wraps source text in the run's own tag and escapes look-alikes
 ├── utils.py             # identifier checks and quoting, the SQL check (§6.3), hashing
 ├── evals/               # agreed sample sources and expected results (spec prerequisite 6)
@@ -327,7 +333,7 @@ Each management table has one main writer. The exact database grants behind this
 | `management` | Everything in the ERD below | `fumbo_owner` | Alembic migrations in `service/alembic/` |
 | `data` | The extracted data tables | `fumbo_agent` | The agent's tools, at run time |
 | `data_archive` | Data that structure changes removed, kept so they can be rolled back | `fumbo_agent` | The agent |
-| `langgraph` | Agent checkpoints | `fumbo_agent` | `AsyncPostgresSaver.setup()`, on a connection whose `search_path` is `langgraph` |
+| `langgraph` | Agent checkpoints | `fumbo_agent` | `PostgresSaver.setup()`, run when a worker starts, on a connection whose `search_path` is `langgraph` |
 
 | Role | Used by | Rights |
 |---|---|---|

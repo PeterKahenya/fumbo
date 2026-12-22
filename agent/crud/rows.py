@@ -104,6 +104,7 @@ class RowFilter(BaseModel):
 class InsertResult:
     """What an insert did."""
 
+    table_id: UUID
     inserted: int
     already_stored: int
     revisions: list[dict[str, Any]]
@@ -125,6 +126,7 @@ class RowsPreview:
 
     kind: Literal["update", "delete"]
     table: str
+    table_id: UUID
     filters: list[dict[str, Any]]
     values: dict[str, Any]
     revision: bool
@@ -309,6 +311,11 @@ def _live_table(work: Work, name: str) -> TableSchema:
     return table
 
 
+def _table_id(table: TableSchema) -> UUID:
+    assert table.id is not None  # noqa: S101 - loaded tables have ids
+    return table.id
+
+
 def _section(section: int, sections: Sequence[SourceSection]) -> SourceSection:
     found = next((s for s in sections if s.index == section), None)
     if found is None:
@@ -401,6 +408,7 @@ def insert_rows(
             conflicted.append(row)
     revisions = _revision_candidates(work, schema_table, target, conflicted)
     result = InsertResult(
+        table_id=_table_id(schema_table),
         inserted=len(prepared) - len(conflicted),
         already_stored=len(conflicted),
         revisions=revisions,
@@ -643,6 +651,7 @@ def preview_update(
     preview = RowsPreview(
         kind="update",
         table=table,
+        table_id=_table_id(schema_table),
         filters=[f.model_dump() for f in filters],
         values={k: jsonable(v) for k, v in coerced.items()},
         revision=revision,
@@ -693,6 +702,7 @@ def preview_delete(
     preview = RowsPreview(
         kind="delete",
         table=table,
+        table_id=_table_id(schema_table),
         filters=[f.model_dump() for f in filters],
         values={},
         revision=False,

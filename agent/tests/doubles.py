@@ -4,6 +4,8 @@ import smtplib
 from dataclasses import dataclass, field
 
 from mail import Email
+from sources import SourceError
+from sources.fetch import FetchedPage
 
 
 @dataclass
@@ -40,3 +42,20 @@ class RecordingMailer:
         if self.fail:
             raise smtplib.SMTPServerDisconnected("The test mail server hung up.")
         self.sent.append(email)
+
+
+@dataclass
+class FakeFetcher:
+    """Serve pages from memory; any other address is unreachable."""
+
+    pages: dict[str, FetchedPage] = field(default_factory=dict)
+
+    def serve(self, url: str, content: str, mime_type: str = "text/csv") -> None:
+        """Serve `content` at `url` from now on."""
+        self.pages[url] = FetchedPage(url=url, content=content.encode(), mime_type=mime_type)
+
+    def fetch(self, url: str) -> FetchedPage:
+        """Return the page served at `url`."""
+        if url not in self.pages:
+            raise SourceError("The source page could not be reached.")
+        return self.pages[url]

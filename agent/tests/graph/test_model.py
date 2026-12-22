@@ -1,5 +1,7 @@
 """Building the language model from a provider:model string (architecture §5.4, plan §2.4)."""
 
+from functools import reduce
+from operator import add
 from pathlib import Path
 
 import pytest
@@ -24,7 +26,7 @@ def test_a_fake_model_plays_its_script_in_order() -> None:
     model = make_model(TWO_TURNS, environment="test")
 
     first = model.invoke([HumanMessage("Go")])
-    second = model.invoke([HumanMessage("Go on")])
+    second = model.invoke([HumanMessage("Go"), first, HumanMessage("Go on")])
 
     assert isinstance(first, AIMessage)
     assert first.content == "I will read the first section."
@@ -44,11 +46,24 @@ def test_a_fake_model_accepts_bound_tools() -> None:
 
 def test_a_fake_model_that_runs_out_of_turns_says_so() -> None:
     model = make_model(TWO_TURNS, environment="test")
-    model.invoke([HumanMessage("1")])
-    model.invoke([HumanMessage("2")])
 
     with pytest.raises(RuntimeError, match="no turns left"):
-        model.invoke([HumanMessage("3")])
+        model.invoke([AIMessage("1"), AIMessage("2"), HumanMessage("3")])
+
+
+def test_a_fake_model_picks_its_script_up_again_in_another_process() -> None:
+    conversation = [HumanMessage("Go"), AIMessage("I will read the first section.")]
+
+    assert make_model(TWO_TURNS, environment="test").invoke(conversation).content == "Done."
+
+
+def test_a_fake_model_streams_its_words_and_tool_calls() -> None:
+    chunks = list(make_model(TWO_TURNS, environment="test").stream([HumanMessage("Go")]))
+
+    assert len(chunks) > 3
+    whole = reduce(add, chunks)
+    assert whole.text == "I will read the first section."
+    assert whole.tool_calls[0]["args"] == {"section": 1}
 
 
 def test_a_fake_model_is_refused_in_production() -> None:
@@ -72,6 +87,7 @@ def test_an_openai_model_is_built_with_a_timeout_and_retries(
     assert model.model_name == "gpt-5.6-luna"
     assert model.request_timeout == MODEL_TIMEOUT_SECONDS
     assert model.max_retries == MODEL_MAX_RETRIES
+    assert model.use_responses_api is True
 
 
 def test_an_unknown_provider_stops_start_up() -> None:

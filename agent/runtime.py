@@ -14,11 +14,15 @@ from typing import Protocol
 
 import redis
 from celery import Celery, current_app
+from langchain_core.language_models import BaseChatModel
 from sqlalchemy import Connection
 
 from config import Settings, load_settings
 from database import Database, ManagementTables, open_database
+from graph.model import make_model
 from mail import Mailer, SmtpMailer
+from sources.convert import Converter, DocumentConverter
+from sources.fetch import FetchedPage, PageFetcher
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +39,13 @@ class Sender(Protocol):
 
     def send(self, name: str, *args: str) -> None:
         """Send the task called `name` with string arguments."""
+
+
+class Fetcher(Protocol):
+    """Fetches a web page."""
+
+    def fetch(self, url: str) -> FetchedPage:
+        """Return the page at `url`, or raise a `SourceError`."""
 
 
 class RedisPublisher:
@@ -79,6 +90,10 @@ class Runtime:
     mailer: Mailer
     redis: redis.Redis
     """For small pieces of shared state, such as when the watched folder was last scanned."""
+    model: BaseChatModel
+    """The extraction agent's model."""
+    fetcher: Fetcher
+    converter: Converter
     redis_prefix: str = "fumbo"
     """Prefixes every Redis key the agent keeps, so tests can each use their own."""
 
@@ -149,6 +164,9 @@ def worker_runtime() -> Runtime:
             sender=CelerySender(current_app),
             mailer=SmtpMailer(settings),
             redis=client,
+            model=make_model(settings.extraction_model, settings.environment),
+            fetcher=PageFetcher(),
+            converter=DocumentConverter(),
         )
         install_runtime(runtime)
     return runtime

@@ -31,6 +31,8 @@ class ManagementTables:
     data_columns: Table
     schema_changes: Table
     row_changes: Table
+    approvals: Table
+    operations: Table
 
 
 @dataclass(frozen=True)

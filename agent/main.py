@@ -6,12 +6,14 @@ Run the worker with `celery -A main worker -Q runs,default` and beat with
 
 import logging
 
+import psycopg
 from celery import Celery
 from celery.signals import setup_logging, worker_init
 from sqlalchemy.exc import SQLAlchemyError
 
 from config import ConfigurationError, Settings, load_settings
 from database import MissingManagementTablesError, open_database
+from graph.checkpoints import prepare_checkpoints
 from graph.model import make_model
 from logs import configure_logging
 
@@ -89,7 +91,13 @@ def _check_start_up(**_: object) -> None:
     """
     try:
         open_database(settings).dispose()
+        prepare_checkpoints(str(settings.agent_database_url))
         make_model(settings.extraction_model, settings.environment)
-    except (MissingManagementTablesError, SQLAlchemyError, ConfigurationError) as e:
+    except (
+        MissingManagementTablesError,
+        SQLAlchemyError,
+        psycopg.Error,
+        ConfigurationError,
+    ) as e:
         logger.critical("The worker can't start: %s", e)
         raise SystemExit(1) from e
