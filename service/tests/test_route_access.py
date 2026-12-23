@@ -1,0 +1,77 @@
+"""The role matrix: who may call each route. A route missing from it fails the build."""
+
+import re
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.routing import iter_route_contexts
+
+from main import app as the_service
+
+ANYONE = frozenset({"nobody", "explorer", "admin", "superuser"})
+SIGNED_IN = ANYONE - {"nobody"}
+ADMINS = frozenset({"admin", "superuser"})
+SUPERUSER = frozenset({"superuser"})
+
+ACCESS = {
+    "GET /api/health": ANYONE,
+    "GET /api/ready": ANYONE,
+    "GET /api/auth/config": ANYONE,
+    "POST /api/auth/login": ANYONE,
+    "POST /api/auth/signup": ANYONE,
+    "GET /api/auth/me": SIGNED_IN,
+    "POST /api/auth/password": SIGNED_IN,
+    "POST /api/auth/logout": SIGNED_IN,
+    "GET /api/users": SUPERUSER,
+    "POST /api/users": SUPERUSER,
+    "PATCH /api/users/{user_id}": SUPERUSER,
+    "POST /api/users/{user_id}/password-reset": SUPERUSER,
+    "GET /api/settings": ADMINS,
+    "PATCH /api/settings": ADMINS,
+    "POST /api/setup/complete": ADMINS,
+}
+AN_ID = "0198c5a0-0000-7000-8000-000000000001"
+
+
+def routes_of(app: FastAPI) -> set[str]:
+    """Return every route of the application, as `METHOD /path`, without the API's own docs."""
+    return {
+        f"{method} {route.path}"
+        for route in iter_route_contexts(app.routes)
+        if route.path not in {app.docs_url, app.openapi_url, app.swagger_ui_oauth2_redirect_url}
+        for method in route.methods or ()
+    }
+
+
+def test_every_route_says_who_may_call_it() -> None:
+    assert routes_of(the_service) == set(ACCESS)
+
+
+def test_a_route_left_out_of_the_matrix_is_noticed(app: FastAPI) -> None:
+    @app.get("/api/forgotten")
+    async def forgotten() -> None: ...
+
+    assert routes_of(app) - set(ACCESS) == {"GET /api/forgotten"}
+
+
+@pytest.mark.parametrize("route", sorted(ACCESS))
+async def test_only_the_roles_in_the_matrix_get_in(
+    route: str,
+    client: httpx.AsyncClient,
+    explorer: httpx.AsyncClient,
+    admin: httpx.AsyncClient,
+    superuser: httpx.AsyncClient,
+) -> None:
+    method, path = route.split(" ", 1)
+    browsers = {"nobody": client, "explorer": explorer, "admin": admin, "superuser": superuser}
+    for role, browser in browsers.items():
+        # The body is empty, so a caller who gets in is told what is wrong with it instead.
+        response = await browser.request(method, re.sub(r"\{\w+\}", AN_ID, path), json={})
+        refusal = response.json().get("code") if response.content else None
+        if role in ACCESS[route]:
+            assert refusal not in {"not_signed_in", "not_allowed"}, role
+        elif role == "nobody":
+            assert (response.status_code, refusal) == (401, "not_signed_in")
+        else:
+            assert (response.status_code, refusal) == (403, "not_allowed"), role

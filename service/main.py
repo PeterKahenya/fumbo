@@ -3,18 +3,21 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from api import health
+from api import auth, health, users
+from api import settings as settings_api
 from celery_client import CelerySender, create_celery
 from config import Settings, load_settings
 from database import create_engine
+from dependencies import require_same_origin
 from errors import add_error_handlers
 from logs import configure_logging
 from runtime import Runtime, Sender
 
+MAX_BODY_BYTES = 1024 * 1024  # bodies are read before the caller is known
 REDIS_TIMEOUT_SECONDS = 5  # a request shouldn't hang on a Redis that isn't there
 
 
@@ -57,14 +60,16 @@ def create_app(
         redoc_url=None,
         openapi_url="/api/openapi.json",
         lifespan=_lifespan,
+        max_body_size=MAX_BODY_BYTES,
     )
     app.state.runtime = runtime
     add_error_handlers(app)
-    api = APIRouter(prefix="/api")
-    api.include_router(health.router)
+    api = APIRouter(prefix="/api", dependencies=[Depends(require_same_origin)])
+    for area in (health, auth, users, settings_api):
+        api.include_router(area.router)
     app.include_router(api)
     return app
 
 
 configure_logging()
-app = create_app(load_settings())
+app = create_app(load_settings(Settings))
