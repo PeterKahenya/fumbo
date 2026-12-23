@@ -1,0 +1,77 @@
+"""What the service's requests share, and the unit of work each one runs in."""
+
+import asyncio
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from typing import Protocol
+
+from kombu.exceptions import OperationalError
+from redis.asyncio import Redis
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+
+from config import Settings
+
+logger = logging.getLogger(__name__)
+
+
+class Sender(Protocol):
+    """Sends a task to the agent's workers."""
+
+    def send(self, name: str, *args: str) -> None:
+        """Queue the task called `name`."""
+
+
+@dataclass(frozen=True)
+class Runtime:
+    """The connections and settings of one running service."""
+
+    settings: Settings
+    engine: AsyncEngine
+    """Connects as `fumbo_service`, for the management tables."""
+    reader: AsyncEngine
+    """Connects as `fumbo_reader`, which can only read extracted data."""
+    sessions: async_sessionmaker[AsyncSession]
+    redis: Redis
+    sender: Sender
+    redis_prefix: str = "fumbo"
+    """In front of every Redis key the service writes."""
+
+    async def close(self) -> None:
+        """Close every connection."""
+        await self.engine.dispose()
+        await self.reader.dispose()
+        await self.redis.aclose()
+
+
+@dataclass
+class Work:
+    """One transaction on the management tables, and the tasks to send once it commits."""
+
+    session: AsyncSession
+    _tasks: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)
+
+    def send(self, name: str, *args: str) -> None:
+        """Queue a task for the agent when the transaction commits, and only then."""
+        self._tasks.append((name, args))
+
+
+@asynccontextmanager
+async def unit_of_work(runtime: Runtime) -> AsyncIterator[Work]:
+    """Run a block in one transaction, then send the tasks it asked for.
+
+    A broker that can't be reached is logged, not raised: the work is already saved, and
+    the agent's sweep sends lost messages again (architecture §5.3).
+
+    Args:
+        runtime: The service's runtime.
+    """
+    async with runtime.sessions.begin() as session:
+        work = Work(session)
+        yield work
+    for name, args in work._tasks:
+        try:
+            await asyncio.to_thread(runtime.sender.send, name, *args)
+        except (OperationalError, OSError):
+            logger.exception("Couldn't send %s; the agent's sweep will send it again", name)
