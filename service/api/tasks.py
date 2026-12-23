@@ -5,9 +5,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends
 
-from crud.runs import cancel_waiting_runs
-from crud.tasks import change_task, create_task, list_tasks, lock_task, read_task
+from crud.runs import cancel_waiting_runs, read_run
+from crud.tasks import change_task, create_task, list_tasks, lock_task, read_task, run_now
 from dependencies import CurrentUser, RuntimeDep, WorkDep, require_role
+from schema.runs import RunOut
 from schema.tasks import NewTask, TaskChange, TaskList, TaskOut
 
 router = APIRouter(prefix="/tasks", tags=["Tasks"], dependencies=[Depends(require_role("admin"))])
@@ -40,6 +41,13 @@ async def edit_task(
     task = await lock_task(work.session, task_id)
     await change_task(work, runtime.settings.files_root, task, body, user.id)
     return await read_task(work.session, task_id)
+
+
+@router.post("/{task_id}/runs", status_code=201)
+async def start_run(task_id: UUID, user: CurrentUser, work: WorkDep) -> RunOut:
+    """Queue a run now, besides those its schedule starts. A task that waits for files can't."""
+    run = await run_now(work, task_id, user.id)
+    return await read_run(work.session, run.id)
 
 
 @router.delete("/{task_id}", status_code=204)

@@ -36,14 +36,14 @@ class BrokenSender:
 class ListeningModel(ScriptedChatModel):
     """A scripted model that remembers what it was told, and can fail as a provider does."""
 
-    script: Script = Script(turns=[])
+    scripts: list[Script] = Field(default_factory=lambda: [Script(turns=[])])
     heard: list[list[BaseMessage]] = Field(default_factory=list)
     is_down: bool = False
     delay_seconds: float = 0
 
     def says(self, *turns: ScriptedTurn) -> None:
         """Script what it answers next."""
-        self.script = Script(turns=list(turns))
+        self.scripts = [Script(turns=list(turns))]
 
     def everything_heard(self) -> str:
         """Return the text of every message it was sent."""
@@ -52,7 +52,7 @@ class ListeningModel(ScriptedChatModel):
     def _generate(self, messages: list[BaseMessage], *args: Any, **kwargs: Any) -> ChatResult:
         self.heard.append(messages)
         time.sleep(self.delay_seconds)
-        if self.is_down or not self.script.turns:
+        if self.is_down or not self.scripts[0].turns:
             raise OpenAIError("The provider can't be reached.")
         return super()._generate(messages, *args, **kwargs)
 

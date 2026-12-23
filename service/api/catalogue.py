@@ -8,10 +8,11 @@ from fastapi import APIRouter, Depends, Query
 from api.allowed import Allowed
 from crud.access import change_visibility, require_table
 from crud.catalogue import read_table, search_tables, summarise_tables
+from crud.changes import read_table_history
 from crud.dashboards import describe_dashboard
 from crud.table_views import open_view
 from dependencies import CurrentUser, RuntimeDep, WorkDep, require_role
-from schema.catalogue import TableChange, TableList, TableOut
+from schema.catalogue import TableChange, TableHistory, TableList, TableOut
 from schema.dashboards import DashboardOut
 
 MAX_QUERY_CHARS = 200
@@ -51,6 +52,12 @@ async def read_view(
     """Return the user's own view of a table, made from Fumbo's suggestion the first time."""
     view = await open_view(work.session, runtime, user, allowed, table_id)
     return await describe_dashboard(work.session, user, allowed, view)
+
+
+@router.get("/{table_id}/history", dependencies=[Depends(require_role("admin"))])
+async def read_history_of_table(table_id: UUID, allowed: Allowed, work: WorkDep) -> TableHistory:
+    """Say what each run did to a table, newest first, and which run added each column."""
+    return await read_table_history(work.session, require_table(allowed, table_id).id)
 
 
 @router.patch("/{table_id}", dependencies=[Depends(require_role("admin"))])

@@ -11,6 +11,22 @@ from schema.base import Body, Prose
 from schema.runs import RunName
 
 
+class ChangeSummary(BaseModel):
+    """One change of an approval, as the list shows it."""
+
+    id: UUID
+    kind: OperationKind
+    status: OperationStatus
+    table_title: str
+    column_title: str | None
+    count: int | None
+    """How many rows would be changed or deleted."""
+    is_revision: bool
+    decided_by: str | None
+    decided_at: datetime | None
+    feedback: str | None
+
+
 class ApprovalSummary(BaseModel):
     """An approval, as the list shows it."""
 
@@ -22,6 +38,7 @@ class ApprovalSummary(BaseModel):
     resolved_at: datetime | None
     seconds_left: int | None
     """Until it counts as rejected; empty once it's closed."""
+    changes: list[ChangeSummary]
 
 
 class PreviewSection(BaseModel):
@@ -99,6 +116,13 @@ class Preview(BaseModel):
     """Some of those rows."""
 
 
+class Excerpt(BaseModel):
+    """What a part of a source says. It's untrusted text, to be shown as it is."""
+
+    text: str
+    is_cut_short: bool
+
+
 class OperationOut(BaseModel):
     """One change that waits for a decision, or had one."""
 
@@ -106,6 +130,8 @@ class OperationOut(BaseModel):
     kind: OperationKind
     status: OperationStatus
     preview: Preview
+    excerpt: Excerpt | None
+    """The part of the source the change came from, if it was kept."""
     decided_by: str | None
     decided_at: datetime | None
     feedback: str | None

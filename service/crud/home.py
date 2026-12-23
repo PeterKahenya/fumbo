@@ -4,13 +4,14 @@ import re
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import BigInteger, func, select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
 from crud.access import AllowedTables
 from crud.catalogue import read_history, search_tables, summarise_tables
+from crud.changes import TABLE_ID, count_of
 from crud.dashboards import describe_dashboard, get_dashboard, list_dashboards
 from crud.runs import ACTIVE_STATUSES, summarise_run, was_rolled_back_in_part
 from crud.settings import get_settings
@@ -78,20 +79,16 @@ async def _recent_tables(
 
 async def _last_changes(session: AsyncSession, table_ids: list[UUID]) -> dict[UUID, LastChange]:
     """Count what the latest run that wrote to each table did there."""
-    table_id = Operation.result["table_id"].astext
-    counts = [
-        func.coalesce(func.sum(Operation.result[kind].astext.cast(BigInteger)), 0).label(kind)
-        for kind in ("inserted", "updated", "deleted")
-    ]
+    counts = map(count_of, ("inserted", "updated", "deleted"))
     by_run = (
-        select(table_id.label("table_id"), *counts, func.max(Operation.applied_at).label("at"))
+        select(TABLE_ID.label("table_id"), *counts, func.max(Operation.applied_at).label("at"))
         .join(Run, Run.id == Operation.run_id)
         .where(
-            table_id.in_([str(id) for id in table_ids]),
+            TABLE_ID.in_([str(id) for id in table_ids]),
             Operation.status == "applied",
             Run.status != "rolled_back",
         )
-        .group_by(table_id, Operation.run_id)
+        .group_by(TABLE_ID, Operation.run_id)
         .subquery()
     )
     rows = await session.execute(

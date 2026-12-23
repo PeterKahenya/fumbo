@@ -32,12 +32,16 @@ class DashboardSummary(BaseModel):
     title: str
     scope: DashboardScope
     author: str
-    """The email of whoever made it."""
+    """The name of whoever made it."""
     table_id: UUID | None
     """The table it's the user's own view of."""
     is_default: bool
     """Whether pinned answers go here."""
     updated_at: datetime
+    widget_count: int
+    """How many widgets the reader may see."""
+    pinned_count: int
+    """How many of those were pinned from an answer."""
 
 
 class DashboardOut(DashboardSummary):
@@ -46,6 +50,8 @@ class DashboardOut(DashboardSummary):
     time_range: TimeRange
     can_edit: bool
     widgets: list[WidgetOut]
+    hidden_widget_count: int
+    """How many more there are, built on tables the reader can't see."""
 
 
 class DashboardList(BaseModel):

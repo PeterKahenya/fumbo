@@ -1,0 +1,44 @@
+{
+  "said": "The table:\nexchange_rates",
+  "turns": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "StartingLayout",
+          "args": {
+            "widgets": [
+              {
+                "title": "KES per unit by currency",
+                "kind": "line",
+                "table": "exchange_rates",
+                "select": [
+                  {
+                    "column": "observation_date"
+                  },
+                  {
+                    "column": "currency"
+                  },
+                  {
+                    "column": "kes_per_unit",
+                    "agg": "avg"
+                  }
+                ],
+                "order_by": [
+                  {
+                    "position": 0
+                  }
+                ],
+                "x": 0,
+                "y": [
+                  2
+                ],
+                "series": 1
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

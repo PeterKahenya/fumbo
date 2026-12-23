@@ -8,6 +8,7 @@ from crud.users import (
     create_user,
     end_sessions,
     get_changeable_user,
+    get_user,
     list_users,
     set_password,
 )
@@ -32,6 +33,7 @@ async def add_user(body: NewUser, work: WorkDep) -> TemporaryPassword:
     password = new_temporary_password()
     user = await create_user(
         work.session,
+        name=body.name,
         email=body.email,
         password_hash=await hash_password_async(password),
         role=body.role,
@@ -42,8 +44,14 @@ async def add_user(body: NewUser, work: WorkDep) -> TemporaryPassword:
 
 @router.patch("/{user_id}", response_model=UserOut)
 async def change_user(user_id: UUID, body: UserChange, work: WorkDep) -> User:
-    """Change a user's role, or deactivate or reactivate them, from their next request."""
-    user = await get_changeable_user(work.session, user_id)
+    """Change a user's name or role, or deactivate or reactivate them, from their next request.
+
+    The superuser's name is all that can be changed about them.
+    """
+    only_name = body.changes().keys() <= {"name"}
+    user = await (get_user if only_name else get_changeable_user)(work.session, user_id)
+    if body.name is not None:
+        user.name = body.name
     if body.role is not None:
         user.role = body.role
     if body.is_active is not None:

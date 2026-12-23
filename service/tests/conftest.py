@@ -206,15 +206,16 @@ def add_person(postgresql: Connection) -> AddPerson:
         role: str = "explorer",
         *,
         email: str | None = None,
+        name: str | None = None,
         is_active: bool = True,
         must_change_password: bool = False,
     ) -> Person:
         email = email or f"{role}-{uuid.uuid4().hex[:8]}@example.com"
         row = postgresql.execute(
             "INSERT INTO management.users"
-            " (email, password_hash, role, is_active, must_change_password)"
-            " VALUES (%s, %s, %s, %s, %s) RETURNING id",
-            [email, PASSWORD_HASH, role, is_active, must_change_password],
+            " (email, name, password_hash, role, is_active, must_change_password)"
+            " VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+            [email, name, PASSWORD_HASH, role, is_active, must_change_password],
         ).fetchone()
         postgresql.commit()
         assert row is not None

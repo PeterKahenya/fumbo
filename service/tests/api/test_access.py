@@ -43,9 +43,9 @@ async def test_access_lists_each_explorer_with_the_tables_they_were_given(
 ) -> None:
     listed = (await admin.get("/api/access")).json()["explorers"]
 
-    assert [(e["email"], e["table_ids"]) for e in listed] == [
-        (GRANTED_EXPLORER, [str(world.tables["domestic_debt"].id)]),
-        (EXPLORER, []),
+    assert [(e["name"], e["email"], e["table_ids"]) for e in listed] == [
+        ("Cynthia Mwangi", GRANTED_EXPLORER, [str(world.tables["domestic_debt"].id)]),
+        ("Daudi Kiptoo", EXPLORER, []),
     ]
 
 

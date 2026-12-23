@@ -76,10 +76,7 @@ async def list_explorers(session: AsyncSession) -> list[ExplorerAccess]:
     granted: dict[UUID, list[UUID]] = {}
     for user_id, table_id in await session.execute(_live_grants()):
         granted.setdefault(user_id, []).append(table_id)
-    return [
-        ExplorerAccess(id=user.id, email=user.email, table_ids=granted.get(user.id, []))
-        for user in explorers
-    ]
+    return [_describe(user, granted.get(user.id, [])) for user in explorers]
 
 
 async def read_access(session: AsyncSession, user_id: UUID) -> ExplorerAccess:
@@ -90,9 +87,11 @@ async def read_access(session: AsyncSession, user_id: UUID) -> ExplorerAccess:
     """
     user = await _get_explorer(session, user_id)
     grants = await session.execute(_live_grants().where(TableGrant.user_id == user_id))
-    return ExplorerAccess(
-        id=user.id, email=user.email, table_ids=[table_id for _, table_id in grants]
-    )
+    return _describe(user, [table_id for _, table_id in grants])
+
+
+def _describe(user: User, table_ids: list[UUID]) -> ExplorerAccess:
+    return ExplorerAccess(id=user.id, name=user.display_name, email=user.email, table_ids=table_ids)
 
 
 async def replace_access(

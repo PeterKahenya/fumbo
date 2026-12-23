@@ -24,24 +24,25 @@ AN_ID = "0198c5a0-0000-7000-8000-000000000001"
 # --- Rows ----------------------------------------------------------------------------------
 
 
-async def test_rows_are_paged_with_columns_in_order_and_no_system_columns(
+async def test_rows_are_paged_newest_first_with_columns_in_order_and_no_system_columns(
     without_access: httpx.AsyncClient, world: World
 ) -> None:
     table = world.tables["exchange_rates"]
     path = f"/api/data/{table.id}/rows"
 
     first = (await without_access.get(path, params={"limit": 150})).json()
-    second = (await without_access.get(path, params={"limit": 150, "after": first["next"]})).json()
+    second = (await without_access.get(path, params={"limit": 150, "before": first["next"]})).json()
 
     assert [column["title"] for column in first["columns"]] == ["Currency", "Date", "KES per unit"]
-    assert first["rows"][0] == {"id": 1, "values": ["USD", "2026-09-28", "129.3000"]}
+    assert first["rows"][0]["id"] == table.rows
     assert len(first["rows"]) == 150
-    assert second["rows"][0]["id"] == first["rows"][-1]["id"] + 1
+    assert second["rows"][0]["id"] == first["rows"][-1]["id"] - 1
+    assert second["rows"][-1] == {"id": 1, "values": ["USD", "2026-09-28", "129.3000"]}
     assert len(first["rows"]) + len(second["rows"]) == table.rows
     assert second["next"] is None
 
 
-@pytest.mark.parametrize("params", [{"limit": 201}, {"limit": 0}, {"after": -1}, {"after": 2**63}])
+@pytest.mark.parametrize("params", [{"limit": 201}, {"limit": 0}, {"before": 0}, {"before": 2**63}])
 async def test_a_page_has_at_most_200_rows(
     without_access: httpx.AsyncClient, world: World, params: dict[str, int]
 ) -> None:

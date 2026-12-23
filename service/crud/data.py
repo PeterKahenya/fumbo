@@ -34,10 +34,10 @@ async def read_rows(
     allowed: AllowedTables,
     table_id: UUID,
     *,
-    after: int,
+    before: int | None,
     limit: int,
 ) -> RowPage:
-    """Return a page of a table's rows, in the order they were stored.
+    """Return a page of a table's rows, the last stored first.
 
     Raises:
         ApiError: 404 if the user may not see it, or there's no such table.
@@ -45,13 +45,10 @@ async def read_rows(
     table = require_table(allowed, table_id)
     columns = await read_columns(session, table_id)
     source = data_table(table, columns)
-    found = await read_data(
-        runtime,
-        select(source.c["_row_id"], *_values(source, columns))
-        .where(source.c["_row_id"] > after)
-        .order_by(source.c["_row_id"])
-        .limit(limit + 1),
-    )
+    query = select(source.c["_row_id"], *_values(source, columns))
+    if before is not None:
+        query = query.where(source.c["_row_id"] < before)
+    found = await read_data(runtime, query.order_by(source.c["_row_id"].desc()).limit(limit + 1))
     page, has_more = cut_page(found, limit)
     return RowPage(
         columns=await describe_columns(session, allowed, columns),

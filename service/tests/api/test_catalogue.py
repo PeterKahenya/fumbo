@@ -207,3 +207,47 @@ async def test_a_table_someone_may_not_see_looks_like_one_that_does_not_exist(
 
         assert refused.status_code == 404
         assert refused.json() == unknown.json()
+
+
+# --- History -------------------------------------------------------------------------------
+
+
+async def test_a_tables_history_says_what_each_run_did_to_it(
+    admin: httpx.AsyncClient, world: World
+) -> None:
+    table = world.tables["exchange_rates"]
+
+    history = (await admin.get(f"/api/catalogue/{table.id}/history")).json()
+
+    second, first = history["runs"]
+    assert (first["run"]["number"], first["changes"]) == (
+        146,
+        [{"kind": "create_table", "column_title": None}],
+    )
+    assert (second["run"]["number"], second["changes"]) == (147, [])
+    assert first["inserted"] + second["inserted"] == table.rows
+    assert (second["updated"], second["deleted"], second["is_undone"]) == (1, 0, False)
+    assert {column["run"]["number"] for column in history["columns"]} == {146}
+    assert {column["column_id"] for column in history["columns"]} == {
+        str(id) for id in table.columns.values()
+    }
+
+
+async def test_a_run_that_was_rolled_back_stays_in_the_history(
+    admin: httpx.AsyncClient, world: World, postgresql: Connection
+) -> None:
+    postgresql.execute(
+        "UPDATE management.runs SET status = 'rolled_back' WHERE id = %s", [world.runs[147]]
+    )
+    postgresql.commit()
+
+    path = f"/api/catalogue/{world.tables['exchange_rates'].id}/history"
+    history = (await admin.get(path)).json()
+
+    assert [run["is_undone"] for run in history["runs"]] == [True, False]
+
+
+async def test_a_table_that_does_not_exist_has_no_history(admin: httpx.AsyncClient) -> None:
+    path = "/api/catalogue/0198c5a0-0000-7000-8000-000000000001/history"
+
+    assert (await admin.get(path)).status_code == 404

@@ -5,6 +5,7 @@ database role, their descriptions, and the runs, journal and source that explain
 """
 
 import hashlib
+import json
 import math
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -38,7 +39,7 @@ from utils.files import SNAPSHOTS_FOLDER
 BULLETIN_URL = "https://www.example.com/cbk/weekly-bulletin"
 FIRST_BULLETIN = datetime(2026, 12, 11, 12, 30, tzinfo=UTC)
 SECOND_BULLETIN = FIRST_BULLETIN + timedelta(weeks=1)
-SECTIONS: list[Any] = [
+SECTIONS: list[dict[str, Any]] = [
     {"index": 1, "title": "Exchange rates", "pages": [2, 3]},
     {"index": 2, "title": "Treasury bill auctions", "pages": [4]},
     {"index": 3, "title": "Domestic debt", "pages": [6, 7]},
@@ -321,14 +322,14 @@ def _add_people(session: Session, password_hash: str) -> dict[str, UUID]:
     superuser = session.scalar(select(User).where(User.role == "superuser"))
     if superuser is not None:
         people[SUPERUSER] = superuser.id
-    for email, role in (
-        (SUPERUSER, "superuser"),
-        (ADMIN, "admin"),
-        (GRANTED_EXPLORER, "explorer"),
-        (EXPLORER, "explorer"),
+    for email, name, role in (
+        (SUPERUSER, "Amina Wanjiru", "superuser"),
+        (ADMIN, "Brian Otieno", "admin"),
+        (GRANTED_EXPLORER, "Cynthia Mwangi", "explorer"),
+        (EXPLORER, "Daudi Kiptoo", "explorer"),
     ):
         if email not in people:
-            user = User(email=email, password_hash=password_hash, role=role)
+            user = User(email=email, name=name, password_hash=password_hash, role=role)
             session.add(user)
             session.flush()
             people[email] = user.id
@@ -376,6 +377,11 @@ def _add_runs(session: Session, task_id: UUID, files_root: Path) -> dict[int, UU
         snapshot = Path(SNAPSHOTS_FOLDER) / digest
         (files_root / SNAPSHOTS_FOLDER).mkdir(parents=True, exist_ok=True)
         (files_root / snapshot).write_bytes(page)
+        converted = [
+            section | {"content": f"## {section['title']}\n\nWeek ending {at:%d %B %Y}."}
+            for section in SECTIONS
+        ]
+        (files_root / f"{snapshot}.sections.json").write_text(json.dumps(converted))
         source = Source(
             kind="web_page",
             origin_uri=BULLETIN_URL,

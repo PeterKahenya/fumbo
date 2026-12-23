@@ -21,7 +21,7 @@ Each point below says who uses the feature, what it does, what it depends on (wh
 
 1. **Sign up and log in**
    - **Who:** any user.
-   - **What:** users can create an account (when self sign-up is turned on), log in and log out.
+   - **What:** users can create an account with their name, email and password (when self sign-up is turned on), log in and log out.
    - **Depends on:** the user management subsystem.
    - **Done when:** the account is created with a role, and after logging in the user sees only the screens their role allows.
 

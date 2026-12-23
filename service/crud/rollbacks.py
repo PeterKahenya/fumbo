@@ -56,7 +56,7 @@ async def read_rollback(session: AsyncSession, rollback_id: UUID) -> RollbackOut
     requester, confirmer = aliased(User), aliased(User)
     row = (
         await session.execute(
-            select(Rollback, Run, Task, requester.email, confirmer.email)
+            select(Rollback, Run, Task, requester.display_name, confirmer.display_name)
             .join(Run, Run.id == Rollback.run_id)
             .join(Task, Task.id == Run.task_id)
             .outerjoin(requester, requester.id == Rollback.requested_by)

@@ -1,0 +1,16 @@
+{
+  "said": "The table:",
+  "turns": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "StartingLayout",
+          "args": {
+            "widgets": []
+          }
+        }
+      ]
+    }
+  ]
+}

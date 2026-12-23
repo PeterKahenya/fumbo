@@ -1,5 +1,6 @@
 """Creating, reading and changing extraction tasks (spec 5)."""
 
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -9,9 +10,11 @@ from sqlalchemy import Select, and_, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from crud.access import every_table
+from crud.catalogue import read_history
 from crud.runs import create_run
 from errors import ApiError, invalid, not_found
-from models import File, Run, Task
+from models import File, Run, Task, User
 from runtime import Work
 from schema.tasks import (
     LatestRun,
@@ -27,17 +30,34 @@ from utils.files import resolve_inside_root
 from utils.schedule import next_time
 
 _FIELDS = tuple(NewTask.model_fields)
+_STORED = TaskOut.model_fields.keys() - {"latest_run", "upload", "table_count", "created_by"}
 _SCHEDULE_FIELDS = {"trigger", "cron", "timezone", "is_enabled"}
 
 
-def _live_tasks() -> Select[Task, Run]:
-    """Select the tasks that aren't deleted, each with its latest run, or None before its first."""
+def _live_tasks() -> Select[Task, Run, File]:
+    """Select the tasks that aren't deleted, each with its latest run and its upload, if any."""
     latest = and_(Run.task_id == Task.id, Run.number == Task.last_run_number)
-    return select(Task, Run).outerjoin(Run, latest).where(Task.deleted_at.is_(None))
+    return (
+        select(Task, Run, File)
+        .outerjoin(Run, latest)
+        .outerjoin(File, File.id == Task.upload_id)
+        .where(Task.deleted_at.is_(None))
+    )
 
 
-def _latest(run: Run | None) -> LatestRun | None:
-    return None if run is None else LatestRun.model_validate(run)
+def _related(run: Run | None, upload: File | None, table_count: int) -> dict[str, Any]:
+    """Return what a task's description has from other tables."""
+    return {
+        "latest_run": run and LatestRun.model_validate(run),
+        "upload": upload and UploadRef(id=upload.id, name=upload.original_name),
+        "table_count": table_count,
+    }
+
+
+async def _count_tables(session: AsyncSession) -> Counter[UUID]:
+    """Return how many tables each task fills."""
+    history = await read_history(session, (await every_table(session)).keys())
+    return Counter(task_id for tasks, _ in history.values() for task_id in tasks)
 
 
 async def list_tasks(session: AsyncSession, *, containing: str = "") -> list[TaskSummary]:
@@ -52,9 +72,10 @@ async def list_tasks(session: AsyncSession, *, containing: str = "") -> list[Tas
         .where(Task.name.icontains(containing, autoescape=True))
         .order_by(func.lower(Task.name), Task.id)
     )
+    counts = await _count_tables(session)
     return [
-        TaskSummary.model_validate(task).model_copy(update={"latest_run": _latest(run)})
-        for task, run in rows
+        TaskSummary.model_validate(task).model_copy(update=_related(run, upload, counts[task.id]))
+        for task, run, upload in rows
     ]
 
 
@@ -67,14 +88,11 @@ async def read_task(session: AsyncSession, task_id: UUID) -> TaskOut:
     row = (await session.execute(_live_tasks().where(Task.id == task_id))).one_or_none()
     if row is None:
         raise not_found("That task")
-    task, run = row
-    upload = None if task.upload_id is None else await session.get_one(File, task.upload_id)
-    return TaskOut.model_validate(task).model_copy(
-        update={
-            "latest_run": _latest(run),
-            "upload": upload and UploadRef(id=upload.id, name=upload.original_name),
-        }
-    )
+    task, run, upload = row
+    counts = await _count_tables(session)
+    author = await session.scalar(select(User.display_name).where(User.id == task.created_by))
+    values = {name: getattr(task, name) for name in _STORED}
+    return TaskOut(**values, **_related(run, upload, counts[task.id]), created_by=author)
 
 
 async def lock_task(session: AsyncSession, task_id: UUID) -> Task:
@@ -141,6 +159,18 @@ async def change_task(
     await _save(work.session)
     if becomes_one_off:
         await create_run(work, task.id, "one_off", triggered_by=changed_by)
+
+
+async def run_now(work: Work, task_id: UUID, triggered_by: UUID) -> Run:
+    """Queue a run of a task that someone asked for, whatever its schedule says.
+
+    Raises:
+        ApiError: 404 if there's no such task, or 409 if files start it.
+    """
+    task = await lock_task(work.session, task_id)
+    if task.trigger == "file_arrival":
+        raise ApiError(409, "waits_for_files", "This task runs when a file arrives.")
+    return await create_run(work, task_id, "one_off", triggered_by=triggered_by)
 
 
 async def _check(session: AsyncSession, root: Path, values: dict[str, Any]) -> None:

@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
+from pydantic import BaseModel, TypeAdapter
+
 from errors import ApiError
 
 UPLOADS_FOLDER = "uploads"
@@ -64,6 +66,31 @@ def safe_name(name: str) -> str:
     suffix = PurePosixPath(name).suffix if len(PurePosixPath(name).suffix) <= 10 else ""
     stem = name.removesuffix(suffix).encode()[: MAX_NAME_BYTES - len(suffix.encode())]
     return stem.decode(errors="ignore") + suffix or "file"
+
+
+class _Section(BaseModel):
+    index: int
+    content: str
+
+
+_SECTIONS = TypeAdapter(list[_Section])
+
+
+def read_sections(root: Path, sha256: str) -> dict[int, str]:
+    """Return what each section of a source says, as the agent converted it.
+
+    Args:
+        root: The files root.
+        sha256: The hash of what was read.
+
+    Returns:
+        The text by the section's number; empty if it isn't kept any more.
+    """
+    try:
+        stored = (root / SNAPSHOTS_FOLDER / f"{sha256}.sections.json").read_bytes()
+    except FileNotFoundError:
+        return {}
+    return {section.index: section.content for section in _SECTIONS.validate_json(stored)}
 
 
 async def store_upload(root: Path, name: str, content: AsyncIterable[bytes]) -> StoredFile:

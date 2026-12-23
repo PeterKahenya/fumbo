@@ -1,0 +1,138 @@
+{
+  "said": "Task: A very long list",
+  "turns": [
+    {
+      "content": "I'm on page 1 of the list.",
+      "tool_calls": [
+        {
+          "id": "call_10",
+          "name": "search_rows",
+          "args": {
+            "table": "currencies"
+          }
+        }
+      ],
+      "seconds": 3
+    },
+    {
+      "content": "I'm on page 2 of the list.",
+      "tool_calls": [
+        {
+          "id": "call_11",
+          "name": "search_rows",
+          "args": {
+            "table": "currencies"
+          }
+        }
+      ],
+      "seconds": 3
+    },
+    {
+      "content": "I'm on page 3 of the list.",
+      "tool_calls": [
+        {
+          "id": "call_12",
+          "name": "search_rows",
+          "args": {
+            "table": "currencies"
+          }
+        }
+      ],
+      "seconds": 3
+    },
+    {
+      "content": "I'm on page 4 of the list.",
+      "tool_calls": [
+        {
+          "id": "call_13",
+          "name": "search_rows",
+          "args": {
+            "table": "currencies"
+          }
+        }
+      ],
+      "seconds": 3
+    },
+    {
+      "content": "I'm on page 5 of the list.",
+      "tool_calls": [
+        {
+          "id": "call_14",
+          "name": "search_rows",
+          "args": {
+            "table": "currencies"
+          }
+        }
+      ],
+      "seconds": 3
+    },
+    {
+      "content": "I'm on page 6 of the list.",
+      "tool_calls": [
+        {
+          "id": "call_15",
+          "name": "search_rows",
+          "args": {
+            "table": "currencies"
+          }
+        }
+      ],
+      "seconds": 3
+    },
+    {
+      "content": "I'm on page 7 of the list.",
+      "tool_calls": [
+        {
+          "id": "call_16",
+          "name": "search_rows",
+          "args": {
+            "table": "currencies"
+          }
+        }
+      ],
+      "seconds": 3
+    },
+    {
+      "content": "I'm on page 8 of the list.",
+      "tool_calls": [
+        {
+          "id": "call_17",
+          "name": "search_rows",
+          "args": {
+            "table": "currencies"
+          }
+        }
+      ],
+      "seconds": 3
+    },
+    {
+      "content": "I'm on page 9 of the list.",
+      "tool_calls": [
+        {
+          "id": "call_18",
+          "name": "search_rows",
+          "args": {
+            "table": "currencies"
+          }
+        }
+      ],
+      "seconds": 3
+    },
+    {
+      "content": "I'm on page 10 of the list.",
+      "tool_calls": [
+        {
+          "id": "call_19",
+          "name": "search_rows",
+          "args": {
+            "table": "currencies"
+          }
+        }
+      ],
+      "seconds": 3
+    },
+    {
+      "content": "That was all of it."
+    }
+  ]
+}

@@ -4,11 +4,11 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from models.users import UserRole
 from schema.auth import Email
-from schema.base import Body, Change
+from schema.base import Body, Change, Line
 
 type GivenRole = Literal["admin", "explorer"]
 """The roles that can be given. There is only ever one superuser."""
@@ -17,6 +17,7 @@ type GivenRole = Literal["admin", "explorer"]
 class NewUser(Body):
     """Someone to add."""
 
+    name: Line
     email: Email
     role: GivenRole
 
@@ -24,6 +25,7 @@ class NewUser(Body):
 class UserChange(Change):
     """What to change about a user."""
 
+    name: Line | None = None
     role: GivenRole | None = None
     is_active: bool | None = None
 
@@ -34,6 +36,8 @@ class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    name: str = Field(validation_alias="display_name")
+    """Their email, until they have a name."""
     email: str
     role: UserRole
     is_active: bool

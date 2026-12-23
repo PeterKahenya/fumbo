@@ -10,7 +10,9 @@ import psycopg
 import pytest
 import time_machine
 
+from seed import World
 from tests.conftest import AddPerson, Connection, sign_in
+from tests.doubles import RecordingSender
 from tests.factories import insert_file, insert_run, insert_task, value_of
 
 NAIROBI = ZoneInfo("Africa/Nairobi")
@@ -315,3 +317,65 @@ async def test_a_path_through_a_link_that_leads_out_is_refused(
     response = await admin.post("/api/tasks", json=body)
 
     assert (response.status_code, set(response.json()["fields"])) == (422, {"source_path"})
+
+
+async def test_the_list_says_what_each_task_reads_and_how_many_tables_it_fills(
+    admin: httpx.AsyncClient, world: World
+) -> None:
+    listed = (await admin.get("/api/tasks")).json()["tasks"]
+
+    assert [(t["name"], t["source_url"], t["watch_pattern"], t["table_count"]) for t in listed] == [
+        ("CBK weekly bulletin", "https://www.example.com/cbk/weekly-bulletin", None, 4),
+        ("KNBS CPI release", None, "knbs/*.pdf", 0),
+    ]
+    one = (await admin.get(f"/api/tasks/{listed[0]['id']}")).json()
+    assert (one["created_by"], one["table_count"]) == ("Brian Otieno", 4)
+
+
+async def test_the_list_names_the_upload_a_task_reads(
+    admin: httpx.AsyncClient, postgresql: Connection
+) -> None:
+    upload = insert_file(postgresql, "uploads/1/bonds.xlsx", origin="upload", status="handled")
+    insert_task(postgresql, source="file", source_url=None, upload_id=upload)
+
+    [task] = (await admin.get("/api/tasks")).json()["tasks"]
+
+    assert task["upload"] == {"id": str(upload), "name": "bonds.xlsx"}
+
+
+async def test_a_task_can_be_run_by_hand(
+    admin: httpx.AsyncClient, postgresql: Connection, sender: RecordingSender
+) -> None:
+    task_id = insert_task(postgresql, trigger="recurring", cron="0 9 * * 1", is_enabled=False)
+
+    response = await admin.post(f"/api/tasks/{task_id}/runs")
+
+    assert response.status_code == 201
+    run = response.json()
+    assert (run["number"], run["trigger"], run["triggered_by"], run["status"]) == (
+        1,
+        "one_off",
+        "admin@example.com",
+        "queued",
+    )
+    assert sender.sent == [("runs.dispatch", (str(task_id),))]
+
+
+async def test_a_task_that_waits_for_files_cannot_be_run_by_hand(
+    admin: httpx.AsyncClient, postgresql: Connection
+) -> None:
+    task_id = insert_task(
+        postgresql, source="watched", source_url=None, watch_pattern="a/*", trigger="file_arrival"
+    )
+
+    response = await admin.post(f"/api/tasks/{task_id}/runs")
+
+    assert (response.status_code, response.json()["code"]) == (409, "waits_for_files")
+
+
+async def test_a_deleted_task_cannot_be_run_by_hand(
+    admin: httpx.AsyncClient, postgresql: Connection
+) -> None:
+    task_id = insert_task(postgresql, deleted_at=THURSDAY)
+
+    assert (await admin.post(f"/api/tasks/{task_id}/runs")).status_code == 404

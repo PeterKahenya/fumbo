@@ -1,0 +1,33 @@
+{
+  "said": "holds the domestic debt",
+  "turns": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_4",
+          "name": "run_query",
+          "args": {
+            "sql": "SELECT holder, sum(amount_outstanding) FROM domestic_debt GROUP BY holder"
+          }
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_5",
+          "name": "Answer",
+          "args": {
+            "parts": [
+              {
+                "kind": "text",
+                "text": "I can't see any data about that. An admin can give you access to more tables."
+              }
+            ],
+            "follow_ups": []
+          }
+        }
+      ]
+    }
+  ]
+}

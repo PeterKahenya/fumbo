@@ -1,0 +1,124 @@
+{
+  "said": "Task: Rainfall by county",
+  "turns": [
+    {
+      "content": "The file has one row per county and month.",
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "write_todos",
+          "args": {
+            "todos": [
+              {
+                "content": "Make a table for rainfall",
+                "status": "in_progress"
+              },
+              {
+                "content": "Store the figures",
+                "status": "pending"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_2",
+          "name": "create_table",
+          "args": {
+            "operation": {
+              "op": "add",
+              "path": "/properties/rainfall",
+              "value": {
+                "name": "rainfall",
+                "title": "Rainfall",
+                "description": "How much rain fell, one row per county and month.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "county": {
+                      "type": "string",
+                      "x-primary-key": true,
+                      "title": "County",
+                      "description": "The county's name."
+                    },
+                    "month": {
+                      "type": "string",
+                      "x-primary-key": true,
+                      "format": "date",
+                      "title": "Month",
+                      "description": "The first day of the month."
+                    },
+                    "rain_mm": {
+                      "type": "number",
+                      "title": "Rain in mm",
+                      "description": "All the rain of the month, in millimetres."
+                    }
+                  }
+                }
+              }
+            },
+            "reason": "Nothing stored holds rainfall yet.",
+            "source_section": 1
+          }
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_3",
+          "name": "insert_rows",
+          "args": {
+            "table": "rainfall",
+            "source_section": 1,
+            "rows": [
+              {
+                "county": "Kisumu",
+                "month": "2026-11-01",
+                "rain_mm": 142.5
+              },
+              {
+                "county": "Nakuru",
+                "month": "2026-11-01",
+                "rain_mm": 96.0
+              },
+              {
+                "county": "Garissa",
+                "month": "2026-11-01",
+                "rain_mm": 61.2
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "content": "All three counties are stored.",
+      "tool_calls": [
+        {
+          "id": "call_4",
+          "name": "write_todos",
+          "args": {
+            "todos": [
+              {
+                "content": "Make a table for rainfall",
+                "status": "completed"
+              },
+              {
+                "content": "Store the figures",
+                "status": "completed"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "content": "The rainfall of November is stored for three counties."
+    }
+  ]
+}

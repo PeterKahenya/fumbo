@@ -45,7 +45,7 @@ async def test_a_new_dashboard_is_the_users_own(
     assert {k: made[k] for k in ("title", "scope", "author", "time_range", "can_edit")} == {
         "title": "Macro weekly",
         "scope": "personal",
-        "author": "cynthia.mwangi@example.com",
+        "author": "Cynthia Mwangi",
         "time_range": "all",
         "can_edit": True,
     }
@@ -150,7 +150,6 @@ async def test_layout_changes_are_saved_together(
     made = await _make(with_access, _count(world), _count(world, "exchange_rates"))
     path = f"/api/dashboards/{made['id']}"
     first, second = (w["id"] for w in made["widgets"])
-    assert [w["layout"]["y"] for w in made["widgets"]] == [0, 2]  # each below the last
     layout = [
         {"id": first, "x": 6, "y": 0, "w": 6, "h": 3},
         {"id": second, "x": 0, "y": 0, "w": 6, "h": 3},
@@ -163,6 +162,18 @@ async def test_layout_changes_are_saved_together(
     assert [{"id": w["id"], **w["layout"]} for w in again["widgets"]] == layout
     assert again["time_range"] == "1y"
     assert again["updated_at"] > made["updated_at"]
+
+
+async def test_a_widget_goes_beside_the_last_one_if_there_is_room(
+    with_access: httpx.AsyncClient, world: World
+) -> None:
+    note = {"title": "A note", "spec": {"kind": "text", "text": "Provisional."}}
+    counts = [_count(world)] * 3
+
+    made = await _make(with_access, *counts, note, _count(world))
+
+    places = [(w["layout"]["x"], w["layout"]["y"]) for w in made["widgets"]]
+    assert places == [(0, 0), (3, 0), (6, 0), (0, 2), (6, 2)]
 
 
 @pytest.mark.parametrize(
@@ -374,3 +385,23 @@ async def test_unsharing_waits_for_a_choice_of_home_dashboard(
     await asyncio.gather(choosing, unsharing)
 
     assert (await admin.get("/api/settings")).json()["home_dashboard_id"] is None
+
+
+# --- How much is on them -------------------------------------------------------------------
+
+
+async def test_a_dashboard_counts_the_widgets_the_reader_sees_and_those_they_do_not(
+    admin: httpx.AsyncClient,
+    with_access: httpx.AsyncClient,
+    without_access: httpx.AsyncClient,
+    world: World,
+) -> None:
+    made = await _make(admin, _count(world), _count(world, "domestic_debt"))
+    path = f"/api/dashboards/{made['id']}"
+    await admin.post(f"{path}/publish")
+
+    for browser, seen, hidden in ((with_access, 2, 0), (without_access, 1, 1)):
+        [listed] = (await browser.get("/api/dashboards")).json()["dashboards"]
+        opened = (await browser.get(path)).json()
+        assert (listed["widget_count"], listed["pinned_count"]) == (seen, 0)
+        assert (opened["widget_count"], opened["hidden_widget_count"]) == (seen, hidden)

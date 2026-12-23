@@ -1,0 +1,87 @@
+{
+  "said": "Task: New currencies",
+  "turns": [
+    {
+      "content": "I'm reading the list of currencies.",
+      "tool_calls": [
+        {
+          "id": "call_6",
+          "name": "write_todos",
+          "args": {
+            "todos": [
+              {
+                "content": "Read the list",
+                "status": "in_progress"
+              },
+              {
+                "content": "Store the currencies",
+                "status": "pending"
+              }
+            ]
+          }
+        }
+      ],
+      "seconds": 2
+    },
+    {
+      "content": "The first one is the Rwandan franc.",
+      "tool_calls": [
+        {
+          "id": "call_7",
+          "name": "insert_rows",
+          "args": {
+            "table": "currencies",
+            "source_section": 1,
+            "rows": [
+              {
+                "code": "RWF",
+                "name": "Rwandan franc"
+              }
+            ]
+          }
+        }
+      ],
+      "seconds": 3
+    },
+    {
+      "content": "Next is the Burundian franc.",
+      "tool_calls": [
+        {
+          "id": "call_8",
+          "name": "insert_rows",
+          "args": {
+            "table": "currencies",
+            "source_section": 1,
+            "rows": [
+              {
+                "code": "BIF",
+                "name": "Burundian franc"
+              }
+            ]
+          }
+        },
+        {
+          "id": "call_9",
+          "name": "write_todos",
+          "args": {
+            "todos": [
+              {
+                "content": "Read the list",
+                "status": "completed"
+              },
+              {
+                "content": "Store the currencies",
+                "status": "in_progress"
+              }
+            ]
+          }
+        }
+      ],
+      "seconds": 3
+    },
+    {
+      "content": "Both currencies are stored.",
+      "seconds": 3
+    }
+  ]
+}
