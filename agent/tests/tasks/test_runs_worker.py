@@ -19,8 +19,13 @@ WORKER_DEADLINE_SECONDS = 20
 
 
 @pytest.fixture
-def worker_app(runtime: Runtime, monkeypatch: pytest.MonkeyPatch) -> Iterator[Celery]:
-    """A Celery app on the test broker, with a live worker consuming both queues."""
+def worker_app(
+    runtime: Runtime, monkeypatch: pytest.MonkeyPatch, restore_root_logging: None
+) -> Iterator[Celery]:
+    """A Celery app on the test broker, with a live worker consuming both queues.
+
+    A worker sets the level of the root logger, which would silence the tests that follow.
+    """
     monkeypatch.setattr(main, "settings", runtime.settings)  # for the start-up check
     app = create_app(runtime.settings)
     app.conf.update(task_always_eager=False)
