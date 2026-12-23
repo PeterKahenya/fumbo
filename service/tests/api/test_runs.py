@@ -244,9 +244,13 @@ async def test_a_runs_events_are_read_in_order_from_where_the_reader_was(
     assert ([event["seq"] for event in rest["events"]], rest["next"]) == ([4], None)
 
 
-@pytest.mark.parametrize("path", ["", "/events"])
-async def test_an_unknown_run_is_not_found(admin: httpx.AsyncClient, path: str) -> None:
-    assert (await admin.get(f"/api/runs/{AN_ID}{path}")).status_code == 404
+@pytest.mark.parametrize(
+    ("method", "path"), [("GET", ""), ("GET", "/events"), ("POST", "/cancel"), ("POST", "/rerun")]
+)
+async def test_an_unknown_run_is_not_found(
+    admin: httpx.AsyncClient, method: str, path: str
+) -> None:
+    assert (await admin.request(method, f"/api/runs/{AN_ID}{path}")).status_code == 404
 
 
 # --- Cancelling ----------------------------------------------------------------------------
@@ -433,6 +437,4 @@ async def test_a_snapshot_that_is_gone_is_not_found(
     source_id = insert_source(postgresql)
 
     assert (await admin.get(f"/api/sources/{source_id}/snapshot")).status_code == 404
-    assert (await admin.post(f"/api/runs/{AN_ID}/cancel")).status_code == 404
-    assert (await admin.post(f"/api/runs/{AN_ID}/rerun")).status_code == 404
     assert (await admin.get(f"/api/sources/{AN_ID}/snapshot")).status_code == 404

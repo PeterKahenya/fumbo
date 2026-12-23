@@ -5,10 +5,10 @@ from typing import Annotated
 from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, Header, Query
+from fastapi.responses import FileResponse, StreamingResponse
 
-from crud.runs import cancel_run, get_source, list_events, list_runs, read_run, rerun
+from crud.runs import cancel_run, get_source, get_status, list_events, list_runs, read_run, rerun
 from dependencies import CurrentUser, RuntimeDep, WorkDep, require_role
 from errors import not_found
 from models import Source
@@ -16,6 +16,8 @@ from models.runs import RunStatus
 from schema.base import PageSize
 from schema.runs import RunEventList, RunEventOut, RunList, RunOut
 from utils.files import resolve_inside_root, safe_name
+from utils.run_stream import follow_run
+from utils.sse import sse_response
 
 MAX_EVENTS = 500  # one event can hold 20,000 characters of a tool's answer
 
@@ -56,6 +58,24 @@ async def read_run_events(
         events=[RunEventOut.model_validate(event) for event in events],
         next=events[-1].seq if has_more else None,
     )
+
+
+@router.get("/runs/{run_id}/stream", response_class=StreamingResponse)
+async def stream_run(
+    run_id: UUID,
+    user: CurrentUser,
+    work: WorkDep,
+    runtime: RuntimeDep,
+    last_event_id: Annotated[int, Header(ge=0)] = 0,
+) -> StreamingResponse:
+    """Send a run's log, then what happens as it happens, until the run has finished.
+
+    Each stored event has its number as the event's id. A browser that reconnects sends the
+    last one back, and gets those after it. Tokens of the model's answer have no number,
+    because they aren't stored. The last event is called `end` and holds the run's status.
+    """
+    await get_status(work.session, run_id)
+    return sse_response(follow_run(runtime, user, run_id, last_event_id))
 
 
 @router.post("/runs/{run_id}/cancel")

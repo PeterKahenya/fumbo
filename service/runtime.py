@@ -12,6 +12,7 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from config import Settings
+from utils.live import LiveRuns
 
 logger = logging.getLogger(__name__)
 
@@ -34,12 +35,15 @@ class Runtime:
     """Connects as `fumbo_reader`, which can only read extracted data."""
     sessions: async_sessionmaker[AsyncSession]
     redis: Redis
+    live: LiveRuns
+    """What is happening in runs right now."""
     sender: Sender
     redis_prefix: str = "fumbo"
     """In front of every Redis key the service writes."""
 
     async def close(self) -> None:
         """Close every connection."""
+        await self.live.close()
         await self.engine.dispose()
         await self.reader.dispose()
         await self.redis.aclose()

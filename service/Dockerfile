@@ -14,9 +14,11 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
 WORKDIR /app
 COPY pyproject.toml uv.lock .python-version ./
 
+# Without a limit, a browser that follows a run would keep an old process from stopping.
+
 FROM base AS dev
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--timeout-graceful-shutdown", "1"]
 
 FROM base AS prod
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev
@@ -24,4 +26,4 @@ COPY . .
 # The same user id as the agent's, because both write to the shared file storage.
 RUN useradd --system --uid 10001 --no-create-home fumbo
 USER fumbo
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", "--timeout-graceful-shutdown", "10"]

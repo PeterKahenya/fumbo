@@ -1125,6 +1125,8 @@ sequenceDiagram
 - Model tokens are only published, so the log doesn't store every token. The complete message is stored once the model finishes it.
 - The service subscribes *before* it reads the backlog and drops duplicate `seq` values, so a viewer never misses an event. SSE responses send `Cache-Control: no-cache, no-transform` and a heartbeat comment every 15 s.
 - Streams don't hold database connections. The backlog is read in a short session that is closed before streaming starts, and each service process keeps one shared Redis pub/sub connection that fans events out to its viewers in memory. A viewer costs a socket, not a pooled database connection or a Redis connection.
+- The service reads the log again at every heartbeat, and when a live event's number shows that one was missed. That is how a viewer hears of a run cancelled before it started, for which no event is written, and of anything published while Redis was away. It also lets a viewer go once they may no longer see runs.
+- When the run has finished, the last event is named `end` and holds its status, so the browser closes the stream instead of opening it again. A rollback of a finished run is followed by asking for it (`GET /rollbacks/{id}`). A viewer 1,000 messages behind is disconnected, and catches up from the log.
 - **Summary** (`runs.summary`, spec 11), built from `operations` and the journal: tables and columns created, changed or removed; rows inserted, updated or deleted; duplicates skipped; revisions applied, rejected or timed out; and every operation that was rejected or timed out.
 
 ### 5.10 Rollback

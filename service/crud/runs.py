@@ -179,6 +179,18 @@ async def list_events(
     return cut_page(events.all(), limit)
 
 
+async def get_status(session: AsyncSession, run_id: UUID) -> RunStatus:
+    """Return a run's status.
+
+    Raises:
+        ApiError: 404 if there's no such run.
+    """
+    status = await session.scalar(select(Run.status).where(Run.id == run_id))
+    if status is None:
+        raise not_found("That run")
+    return status
+
+
 async def _lock_run(session: AsyncSession, run_id: UUID) -> Run:
     # Not the strongest lock, so that rows that refer to the run can still be added.
     run = await session.scalar(select(Run).where(Run.id == run_id).with_for_update(key_share=True))

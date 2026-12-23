@@ -84,6 +84,11 @@ def get_current_user(user: SessionUser) -> User:
 type CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
+def has_role(user: User, role: UserRole) -> bool:
+    """Tell whether a user has a role, or one above it."""
+    return _RANKS[user.role] >= _RANKS[role]
+
+
 def require_role(role: UserRole) -> Callable[[User], None]:
     """Make a dependency that lets in only users with a role, or one above it.
 
@@ -93,7 +98,7 @@ def require_role(role: UserRole) -> Callable[[User], None]:
     """
 
     def _require(user: CurrentUser) -> None:
-        if _RANKS[user.role] < _RANKS[role]:
+        if not has_role(user, role):
             raise ApiError(403, "not_allowed", "Your role doesn't allow this.")
 
     return _require

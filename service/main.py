@@ -16,6 +16,7 @@ from dependencies import require_same_origin
 from errors import add_error_handlers
 from logs import configure_logging
 from runtime import Runtime, Sender
+from utils.live import LiveRuns
 
 MAX_BODY_BYTES = 1024 * 1024  # bodies are read before the caller is known
 REDIS_TIMEOUT_SECONDS = 5  # a request shouldn't hang on a Redis that isn't there
@@ -35,16 +36,18 @@ def create_app(
         The application, with its `Runtime` in `app.state.runtime`.
     """
     engine = create_engine(str(settings.service_database_url))
+    redis = Redis.from_url(
+        str(settings.redis_url),
+        decode_responses=True,
+        socket_connect_timeout=REDIS_TIMEOUT_SECONDS,
+    )
     runtime = Runtime(
         settings=settings,
         engine=engine,
         reader=create_engine(str(settings.reader_database_url)),
         sessions=async_sessionmaker(engine, expire_on_commit=False),
-        redis=Redis.from_url(
-            str(settings.redis_url),
-            decode_responses=True,
-            socket_connect_timeout=REDIS_TIMEOUT_SECONDS,
-        ),
+        redis=redis,
+        live=LiveRuns(redis),
         sender=sender or CelerySender(create_celery(str(settings.redis_url))),
         redis_prefix=redis_prefix,
     )

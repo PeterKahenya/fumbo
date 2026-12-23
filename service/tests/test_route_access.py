@@ -42,6 +42,7 @@ ACCESS = {
     "GET /api/runs": ADMINS,
     "GET /api/runs/{run_id}": ADMINS,
     "GET /api/runs/{run_id}/events": ADMINS,
+    "GET /api/runs/{run_id}/stream": ADMINS,
     "POST /api/runs/{run_id}/cancel": ADMINS,
     "POST /api/runs/{run_id}/rerun": ADMINS,
     "GET /api/sources/{source_id}/snapshot": ADMINS,
