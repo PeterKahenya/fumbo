@@ -33,6 +33,9 @@ class SystemSettings(Base):
     new_table_visibility: Mapped[TableVisibility] = mapped_column(
         pg_enum(TableVisibility, "table_visibility"), server_default="granted"
     )
-    home_dashboard_id: Mapped[UUID | None]
+    home_dashboard_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("management.dashboards.id", ondelete="SET NULL")
+    )
+    """A shared dashboard, whose figures lead Home."""
     updated_by: Mapped[UUID | None] = mapped_column(ForeignKey("management.users.id"))
     updated_at: Mapped[UpdatedAt]

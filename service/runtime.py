@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from kombu.exceptions import OperationalError
+from langchain_core.language_models import BaseChatModel
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -38,6 +39,8 @@ class Runtime:
     live: LiveRuns
     """What is happening in runs right now."""
     sender: Sender
+    assistant: BaseChatModel
+    """The language model that answers questions and suggests layouts."""
     redis_prefix: str = "fumbo"
     """In front of every Redis key the service writes."""
 

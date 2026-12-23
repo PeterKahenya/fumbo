@@ -90,6 +90,16 @@ def test_an_openai_model_is_built_with_a_timeout_and_retries(
     assert model.use_responses_api is True
 
 
+def test_a_missing_key_is_only_felt_when_the_model_is_asked(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "")  # as .env.example leaves it
+
+    make_model("openai:gpt-5.6-luna", environment="development")
+
+    assert "OPENAI_API_KEY isn't set" in caplog.text
+
+
 def test_an_unknown_provider_stops_start_up() -> None:
     with pytest.raises(ConfigurationError, match="unknown provider 'nope'"):
         make_model("nope:model", environment="test")

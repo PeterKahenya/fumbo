@@ -28,7 +28,7 @@ from alembic import command
 from config import Settings
 from security import create_token, hash_password
 from seed import EXPLORER, GRANTED_EXPLORER, World, build_world
-from tests.doubles import RecordingSender
+from tests.doubles import ListeningModel, RecordingSender
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 INIT_SQL = REPO_ROOT / "deploy" / "postgres" / "init.sql"
@@ -43,6 +43,7 @@ TEST_ENVIRONMENT = {
     "FILES_ROOT": "/tmp/fumbo-tests-use-their-own",  # noqa: S108 - never written to
     "JWT_SECRET": "a-secret-that-only-the-tests-use-0123456789",
     "PUBLIC_BASE_URL": "https://fumbo.example.com",
+    "ASSISTANT_MODEL": f"fake:{REPO_ROOT / 'service/tests/fixtures/models/silent.json'}",
 }
 os.environ.update(TEST_ENVIRONMENT)
 
@@ -142,6 +143,7 @@ def settings(postgresql: Connection, files_root: Path) -> Settings:
             "files_root": files_root,
             "jwt_secret": TEST_ENVIRONMENT["JWT_SECRET"],
             "public_base_url": ORIGIN,
+            "assistant_model": TEST_ENVIRONMENT["ASSISTANT_MODEL"],
         }
     )
 
@@ -153,11 +155,17 @@ def sender() -> RecordingSender:
 
 
 @pytest.fixture
+def assistant() -> ListeningModel:
+    """The language model. It has nothing to say until a test scripts it."""
+    return ListeningModel()
+
+
+@pytest.fixture
 async def app(
-    settings: Settings, sender: RecordingSender, redis_prefix: str
+    settings: Settings, sender: RecordingSender, assistant: ListeningModel, redis_prefix: str
 ) -> AsyncIterator[FastAPI]:
     """The service, on this test's database, with a recorder in place of the broker."""
-    built = create_app(settings, sender=sender, redis_prefix=redis_prefix)
+    built = create_app(settings, sender=sender, assistant=assistant, redis_prefix=redis_prefix)
     async with built.router.lifespan_context(built):
         yield built
 

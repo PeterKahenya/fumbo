@@ -4,12 +4,13 @@ The web holds the same shapes in `lib/types/widgets.ts`. Tables and columns are 
 so a widget keeps working when the agent renames them.
 """
 
+from collections.abc import Iterable
 from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, Field, TypeAdapter, model_validator
 
-from schema.base import Body, Prose, check_line
+from schema.base import Body, Line, Prose, check_line
 
 MAX_POINTS = 2_000  # what a chart can draw; more would only be slower
 MAX_SELECTED = 20
@@ -175,3 +176,66 @@ class TextSpec(Body):
 type WidgetSpec = Annotated[
     ChartSpec | StatSpec | TableSpec | RawRowsSpec | TextSpec, Field(discriminator="kind")
 ]
+
+WIDGET_SPECS: TypeAdapter[WidgetSpec] = TypeAdapter(WidgetSpec)
+
+
+class WidgetDraft(Body):
+    """A widget that isn't on a dashboard yet."""
+
+    title: Line
+    spec: WidgetSpec
+
+
+def query_of(spec: WidgetSpec) -> Query | None:
+    """Return the query behind a widget, if it has one."""
+    return spec.query if isinstance(spec, ChartSpec | StatSpec | TableSpec) else None
+
+
+def tables_of(spec: WidgetSpec) -> set[UUID]:
+    """Return the tables a widget reads."""
+    if isinstance(spec, RawRowsSpec):
+        return {spec.table_id}
+    query = query_of(spec)
+    return {query.table_id} if query else set()
+
+
+# --- Layout --------------------------------------------------------------------------------
+
+GRID_COLUMNS = 12
+
+
+class Place(Body):
+    """Where a widget is on its dashboard, in columns and rows of the grid."""
+
+    x: int = Field(ge=0, lt=GRID_COLUMNS)
+    y: int = Field(ge=0, le=10_000)
+    w: int = Field(ge=1, le=GRID_COLUMNS)
+    h: int = Field(ge=1, le=40)
+
+    @model_validator(mode="after")
+    def _fits(self) -> Self:
+        if self.x + self.w > GRID_COLUMNS:
+            raise ValueError("This reaches past the edge.")
+        return self
+
+
+_SIZES = {"stat": (3, 2), "text": (6, 2), "raw_rows": (12, 8)}
+
+
+def arrange(specs: Iterable[WidgetSpec], top: int = 0) -> list[Place]:
+    """Place widgets of their usual sizes in rows, one after another.
+
+    Args:
+        specs: The widgets, in reading order.
+        top: The first free row.
+    """
+    places = []
+    x, y, tallest = 0, top, 0
+    for spec in specs:
+        w, h = _SIZES.get(spec.kind, (6, 5))
+        if x + w > GRID_COLUMNS:
+            x, y, tallest = 0, y + tallest, 0
+        places.append(Place(x=x, y=y, w=w, h=h))
+        x, tallest = x + w, max(tallest, h)
+    return places

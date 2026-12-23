@@ -22,16 +22,25 @@ async def allowed_tables(session: AsyncSession, user: User) -> AllowedTables:
     Admins see every table there is. Explorers see those open to all of them, and those they
     were given. Nobody sees a removed one.
     """
-    query = (
+    query = _live_tables()
+    if not has_role(user, "admin"):
+        granted = select(TableGrant.table_id).where(TableGrant.user_id == user.id)
+        query = query.where(or_(DataTable.visibility == "all", DataTable.id.in_(granted)))
+    return {table.id: table for table in await session.scalars(query)}
+
+
+async def every_table(session: AsyncSession) -> AllowedTables:
+    """Return every table there is, for what isn't shown to anyone as it is."""
+    return {table.id: table for table in await session.scalars(_live_tables())}
+
+
+def _live_tables() -> Select[DataTable]:
+    return (
         select(DataTable)
         .where(DataTable.removed_at.is_(None))
         .options(defer(DataTable.search_vector), defer(DataTable.suggested_layout))
         .order_by(DataTable.title, DataTable.id)
     )
-    if not has_role(user, "admin"):
-        granted = select(TableGrant.table_id).where(TableGrant.user_id == user.id)
-        query = query.where(or_(DataTable.visibility == "all", DataTable.id.in_(granted)))
-    return {table.id: table for table in await session.scalars(query)}
 
 
 def require_table(allowed: AllowedTables, table_id: UUID) -> DataTable:

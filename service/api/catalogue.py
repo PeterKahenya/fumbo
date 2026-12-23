@@ -8,8 +8,11 @@ from fastapi import APIRouter, Depends, Query
 from api.allowed import Allowed
 from crud.access import require_table
 from crud.catalogue import read_table, search_tables, summarise_tables
+from crud.dashboards import describe_dashboard
+from crud.table_views import open_view
 from dependencies import CurrentUser, RuntimeDep, WorkDep, require_role
 from schema.catalogue import TableChange, TableList, TableOut
+from schema.dashboards import DashboardOut
 
 MAX_QUERY_CHARS = 200
 
@@ -39,6 +42,15 @@ async def read_one_table(
 ) -> TableOut:
     """Return a table with its columns and the tables it's related to."""
     return await read_table(work.session, runtime, user, allowed, table_id)
+
+
+@router.get("/{table_id}/view")
+async def read_view(
+    table_id: UUID, user: CurrentUser, allowed: Allowed, work: WorkDep, runtime: RuntimeDep
+) -> DashboardOut:
+    """Return the user's own view of a table, made from Fumbo's suggestion the first time."""
+    view = await open_view(work.session, runtime, user, allowed, table_id)
+    return await describe_dashboard(work.session, user, allowed, view)
 
 
 @router.patch("/{table_id}", dependencies=[Depends(require_role("admin"))])

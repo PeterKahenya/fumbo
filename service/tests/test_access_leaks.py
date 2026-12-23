@@ -12,6 +12,7 @@ import pytest
 
 from main import app as the_service
 from seed import World
+from tests.doubles import ListeningModel, turn
 from tests.test_route_access import ACCESS, SIGNED_IN, routes_of
 
 SECRETS = (
@@ -75,6 +76,7 @@ CALLS: dict[str, Calls] = {
         {"url": "/api/catalogue", "params": {"q": q}} for q in ("", "domestic debt", "currency")
     ],
     "GET /api/catalogue/{table_id}": _every_table("/api/catalogue/{table_id}"),
+    "GET /api/catalogue/{table_id}/view": _every_table("/api/catalogue/{table_id}/view"),
     "GET /api/data/{table_id}/rows": _every_table("/api/data/{table_id}/rows", limit=200),
     "GET /api/data/{table_id}/rows/{row_id}/provenance": _provenance,
     "POST /api/data/query": _query,
@@ -93,6 +95,34 @@ async def _answers(browser: httpx.AsyncClient, route: str, world: World) -> str:
     assert all(answer.status_code < 500 for answer in answers)
     assert any(answer.status_code < 300 for answer in answers)
     return " ".join(answer.text for answer in answers).lower()
+
+
+@pytest.fixture(autouse=True)
+def _indiscreet_model(assistant: ListeningModel, world: World) -> None:
+    """Have the model bring up the hidden table wherever it can."""
+    assistant.says(
+        turn(
+            "",
+            (
+                "StartingLayout",
+                {
+                    "widgets": [
+                        {
+                            "title": title,
+                            "kind": "table",
+                            "table": table,
+                            "select": [{"agg": "count"}],
+                        }
+                        for title, table in (
+                            ("Domestic debt by holder", "domestic_debt"),
+                            ("Beside Domestic debt", "currencies"),
+                            ("How many", "currencies"),
+                        )
+                    ]
+                },
+            ),
+        )
+    )
 
 
 @pytest.mark.parametrize("route", sorted(CALLS))

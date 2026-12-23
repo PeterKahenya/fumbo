@@ -33,11 +33,21 @@ from sqlalchemy import (
 )
 from sqlalchemy.types import TypeEngine
 
-from errors import ApiError, invalid
+from errors import ApiError, invalid, not_found
 from models import DataColumn, DataTable
 from schema.base import check_storable
 from schema.catalogue import ColumnOut
-from schema.widgets import Aggregate, Filter, Query, ResultColumn, Selected
+from schema.widgets import (
+    Aggregate,
+    ChartSpec,
+    Filter,
+    Query,
+    ResultColumn,
+    Selected,
+    WidgetSpec,
+    query_of,
+    tables_of,
+)
 from utils.clock import LOCAL_TIMEZONE
 
 MAX_LISTED_VALUES = 200
@@ -117,6 +127,32 @@ def build_query(
     # The rest keeps the order the same every time.
     statement = statement.order_by(*asked, *plain).limit(query.limit + 1)
     return BuiltQuery(statement, [builder.describe(s) for s in query.select], query.limit)
+
+
+def check_spec(
+    spec: WidgetSpec, described: Mapping[UUID, tuple[DataTable, Sequence[DataColumn]]]
+) -> None:
+    """Check that a widget can be drawn from the tables as they are now.
+
+    Args:
+        spec: The widget.
+        described: The tables it may read, by ID, with their columns.
+
+    Raises:
+        ApiError: 404 if it reads another table, or 422 if its query doesn't fit its table or
+            what it should draw isn't a number.
+    """
+    for table_id in tables_of(spec):
+        if table_id not in described:
+            raise not_found("That table")
+    query = query_of(spec)
+    if query is None:
+        return
+    built = build_query(*described[query.table_id], query)
+    figures = spec.y if isinstance(spec, ChartSpec) else []
+    for position in figures:
+        if built.columns[position].type not in _NUMBERS:
+            raise invalid({"y": f"{built.columns[position].title} has no numbers to draw."})
 
 
 class _Builder:

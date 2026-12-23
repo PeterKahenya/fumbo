@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     public_base_url: AnyHttpUrl
     """Where people open Fumbo, for example `https://fumbo.example.com`."""
 
+    assistant_model: str
+    """The assistant's model as `provider:model`, for example `openai:gpt-5.6-luna`."""
+
     @property
     def origin(self) -> str:
         """The site's own origin, as browsers write it in the `Origin` header."""

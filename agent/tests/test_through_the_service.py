@@ -90,6 +90,7 @@ def admin(postgresql: Connection, runtime: Runtime) -> Iterator[httpx.Client]:
         "FILES_ROOT": str(runtime.settings.files_root),
         "JWT_SECRET": "a-secret-that-only-the-tests-use-0123456789",
         "PUBLIC_BASE_URL": address,
+        "ASSISTANT_MODEL": f"fake:{SERVICE_DIR / 'tests/fixtures/models/silent.json'}",
     }
     run = ["uv", "run", "--locked"]
     subprocess.run(  # noqa: S603 - our own command
