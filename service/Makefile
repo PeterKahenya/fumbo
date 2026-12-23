@@ -6,7 +6,7 @@
 UV := uv run --locked
 
 # What keeps people out of what isn't theirs.
-SAFETY_MODULES := dependencies.py,security.py,utils/attempts.py,crud/users.py
+SAFETY_MODULES := dependencies.py,security.py,utils/attempts.py,utils/files.py,crud/users.py
 
 .PHONY: help install lock-check format format-check lint typecheck test check
 
@@ -33,7 +33,7 @@ typecheck: ## Type-check with mypy (strict)
 	$(UV) mypy .
 
 test: ## Run the tests, failing below 85% coverage, or 95% for the safety modules
-	$(UV) pytest -n 4 --cov
+	$(UV) pytest -n auto --cov
 	$(UV) coverage report --include=$(SAFETY_MODULES) --fail-under=95
 
 check: lock-check format-check lint typecheck test ## Run every check, as CI does

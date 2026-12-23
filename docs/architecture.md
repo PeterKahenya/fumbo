@@ -226,6 +226,9 @@ service/
 │   ├── agent.py  tools.py  layout.py
 │   └── prompts/
 ├── utils/
+│   ├── files.py         # the shared file storage: safe names and paths, streamed uploads
+│   ├── schedule.py      # when a recurring task runs next
+│   ├── attempts.py      # counts sign-in attempts in Redis
 │   ├── sse.py           # SSE response helpers (heartbeats, Last-Event-ID replay)
 │   ├── sql_guard.py     # the SQL check (§6.3): one SELECT, allowed tables and functions
 │   ├── query_builder.py # widget query spec → SQLAlchemy Core
@@ -1234,6 +1237,10 @@ All routes are under `/api`. OpenAPI docs are at `/api/docs`.
 | Assistant | `GET, POST /conversations`, `GET /conversations/{id}`, `POST /conversations/{id}/messages` (SSE), `POST /messages/{id}/parts/{n}/pin` | everyone, by ownership |
 | Notifications | `GET /notifications`, `GET /notifications/unread-count`, `POST /notifications/{id}/read` | admin |
 | Health | `GET /health` (liveness), `GET /ready` (database and Redis) | anyone |
+
+**Files.** An upload is the request's body, with its name in `?name=`, so it is streamed to disk only after the caller has been checked. It goes to `uploads/<uuid>/<name>`, may hold at most 200 MB (the agent's own limit for a source), and leaves nothing behind if it fails. No database connection is held meanwhile. Every path and name goes through `utils/files.py`.
+
+**Tasks.** The API and the database check the same rules (§4.2). The service works out `next_run_at` when a task is saved, and again when its schedule, time zone or pause changes. A schedule has five plain cron fields. A field that belongs to another source or trigger is refused; when a task's source changes, what belonged to the old one is dropped.
 
 **Ownership.** Personal dashboards and conversations belong to their owner: any other user, admins included, gets 404. Shared dashboards are readable by everyone (filtered by access), and only admins can edit, unpublish or delete them. Widget and pin endpoints check the parent dashboard or conversation the same way. Tables are addressed by ID rather than name, so a rename never breaks a link.
 

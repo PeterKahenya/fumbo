@@ -1,5 +1,6 @@
 """The service's settings, read from the environment (architecture §8)."""
 
+from pathlib import Path
 from typing import Literal
 
 from pydantic import AnyHttpUrl, Field, PostgresDsn, RedisDsn, SecretStr, ValidationError
@@ -37,6 +38,9 @@ class Settings(BaseSettings):
 
     redis_url: RedisDsn
     """The Celery broker, live run events, and counters."""
+
+    files_root: Path
+    """The file storage shared with the agent: `watched/`, `uploads/` and `snapshots/`."""
 
     jwt_secret: SecretStr = Field(min_length=MIN_SECRET_CHARS)
     """Signs session cookies. Changing it signs everyone out."""

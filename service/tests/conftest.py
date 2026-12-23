@@ -39,6 +39,7 @@ TEST_ENVIRONMENT = {
     "SERVICE_DATABASE_URL": "postgresql+psycopg://fumbo_service@localhost:5432/fumbo",
     "READER_DATABASE_URL": "postgresql+psycopg://fumbo_reader@localhost:5432/fumbo",
     "REDIS_URL": "redis://localhost:6379/15",
+    "FILES_ROOT": "/tmp/fumbo-tests-use-their-own",  # noqa: S108 - never written to
     "JWT_SECRET": "a-secret-that-only-the-tests-use-0123456789",
     "PUBLIC_BASE_URL": "https://fumbo.example.com",
 }
@@ -121,14 +122,23 @@ def redis_prefix() -> Iterator[str]:
 
 
 @pytest.fixture
-def settings(postgresql: Connection) -> Settings:
-    """Settings that point at this test's database."""
+def files_root(tmp_path: Path) -> Path:
+    """This test's own file storage."""
+    root = tmp_path / "files"
+    root.mkdir()
+    return root
+
+
+@pytest.fixture
+def settings(postgresql: Connection, files_root: Path) -> Settings:
+    """Settings that point at this test's database and file storage."""
     return Settings.model_validate(
         {
             "environment": "test",
             "service_database_url": database_url(postgresql, "fumbo_service"),
             "reader_database_url": database_url(postgresql, "fumbo_reader"),
             "redis_url": TEST_ENVIRONMENT["REDIS_URL"],
+            "files_root": files_root,
             "jwt_secret": TEST_ENVIRONMENT["JWT_SECRET"],
             "public_base_url": ORIGIN,
         }

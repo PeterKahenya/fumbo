@@ -1,0 +1,46 @@
+"""Managing extraction tasks (spec 5)."""
+
+from datetime import UTC, datetime
+from uuid import UUID
+
+from fastapi import APIRouter, Depends
+
+from crud.tasks import change_task, create_task, list_tasks, lock_task, read_task
+from dependencies import CurrentUser, RuntimeDep, WorkDep, require_role
+from schema.tasks import NewTask, TaskChange, TaskList, TaskOut
+
+router = APIRouter(prefix="/tasks", tags=["Tasks"], dependencies=[Depends(require_role("admin"))])
+
+
+@router.get("")
+async def read_tasks(work: WorkDep) -> TaskList:
+    """List the tasks by name, each with its next run and how its latest run went."""
+    return TaskList(tasks=await list_tasks(work.session))
+
+
+@router.post("", status_code=201)
+async def add_task(body: NewTask, user: CurrentUser, work: WorkDep, runtime: RuntimeDep) -> TaskOut:
+    """Save a task."""
+    task = await create_task(work.session, runtime.settings.files_root, body, user.id)
+    return await read_task(work.session, task.id)
+
+
+@router.get("/{task_id}")
+async def read_one_task(task_id: UUID, work: WorkDep) -> TaskOut:
+    """Return everything about a task."""
+    return await read_task(work.session, task_id)
+
+
+@router.patch("/{task_id}")
+async def edit_task(task_id: UUID, body: TaskChange, work: WorkDep, runtime: RuntimeDep) -> TaskOut:
+    """Change a task. Fields left out stay as they are."""
+    task = await lock_task(work.session, task_id)
+    await change_task(work.session, runtime.settings.files_root, task, body)
+    return await read_task(work.session, task_id)
+
+
+@router.delete("/{task_id}", status_code=204)
+async def delete_task(task_id: UUID, work: WorkDep) -> None:
+    """Delete a task. Its runs stay in the history."""
+    task = await lock_task(work.session, task_id)
+    task.deleted_at = datetime.now(UTC)

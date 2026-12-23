@@ -61,15 +61,19 @@ class Work:
 async def unit_of_work(runtime: Runtime) -> AsyncIterator[Work]:
     """Run a block in one transaction, then send the tasks it asked for.
 
+    A block that is about to wait for something slow can commit first, to let go of its
+    database connection. What it does afterwards is a transaction of its own.
+
     A broker that can't be reached is logged, not raised: the work is already saved, and
     the agent's sweep sends lost messages again (architecture §5.3).
 
     Args:
         runtime: The service's runtime.
     """
-    async with runtime.sessions.begin() as session:
+    async with runtime.sessions() as session:  # closing it undoes what wasn't committed
         work = Work(session)
         yield work
+        await session.commit()
     for name, args in work._tasks:
         try:
             await asyncio.to_thread(runtime.sender.send, name, *args)
