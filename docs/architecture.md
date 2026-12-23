@@ -178,7 +178,7 @@ web/
 ├── components/                   # shareable components
 │   ├── ui/                       # buttons, dialogs, forms, data table, toasts
 │   ├── charts/                   # d3-based charts
-│   ├── dashboard/                # grid, widget frame, widget renderers
+│   ├── dashboards/               # the grid and its widgets
 │   ├── runs/                     # event log, live stream, summary, approval card
 │   ├── assistant/                # chat, message parts, pin button
 │   └── generated/                # the components the assistant may render, and their registry
@@ -1408,7 +1408,7 @@ The agent creates notifications for each active admin, including the superuser, 
 
 ### 7.3 Charts and generated interface
 
-- Widgets render through `components/dashboard/WidgetRenderer`, which validates the spec with zod and then picks a chart from `components/charts/` (line, area, bar, scatter, heatmap, stat, sparkline) or a table.
+- Widgets render through `components/dashboards/WidgetCard`. Their specs are checked with zod when they arrive, and `components/charts/Chart` picks what to draw (line, area, bar, scatter, heatmap or a table).
 - Generated interface parts go through `components/generated/registry.ts`, which maps allowed component names to components and validates their props. Nothing from the model is ever rendered as HTML (`dangerouslySetInnerHTML` is banned by lint rule).
 - `proxy.ts` sets a strict Content-Security-Policy on every page (`default-src 'self'`, `img-src 'self' data:`, `connect-src 'self'`). Next.js writes some scripts into the page itself, so each response carries a new nonce that allows them, and pages are built when they're asked for.
 - Where there is no gateway, `next.config.ts` rewrites `/api/:path*` to `SERVICE_URL`, so the browser always talks to its own origin. `proxy.ts` leaves `/api` alone, or Next.js would hold uploads in memory.

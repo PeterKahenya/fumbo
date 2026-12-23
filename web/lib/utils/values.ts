@@ -28,6 +28,12 @@ const isNumeric = (of: ValueType) => of.type === "number" || of.type === "intege
 /** Whether a column's values go right, in figures. */
 export const isFigure = isNumeric;
 
+/** Round an average and the like, whose digits have no end. Exact numbers come as text. */
+function rounded(value: number): number {
+  const wholeDigits = Math.max(0, Math.floor(Math.log10(Math.abs(value) || 1)) + 1);
+  return Number(value.toPrecision(Math.min(21, wholeDigits + 4)));
+}
+
 /** Write a stored value. Without the column, only what can't be mistaken is dressed up. */
 export function formatValue(value: unknown, of?: ValueType): string {
   if (value === null || value === undefined || value === "") return NOTHING;
@@ -39,7 +45,9 @@ export function formatValue(value: unknown, of?: ValueType): string {
       .join(", ");
   }
   if (typeof value === "number" || (of && isNumeric(of) && NUMBER_RE.test(String(value)))) {
-    return formatNumber(value as number | string, of?.decimals ?? undefined);
+    const decimals = of?.decimals ?? undefined;
+    const isWorkedOut = typeof value === "number" && decimals === undefined;
+    return formatNumber(isWorkedOut ? rounded(value) : (value as number | string), decimals);
   }
   const text = String(value);
   if (DAY_RE.test(text) && of?.format !== "date-time") return formatDate(text);
@@ -57,7 +65,7 @@ export function formatDifference(before: unknown, after: unknown): string | null
   if (!NUMBER_RE.test(from) || !NUMBER_RE.test(to)) return null;
   const decimals = Math.max(...[from, to].map((number) => number.split(".")[1]?.length ?? 0));
   const difference = Number(to) - Number(from);
-  const words = formatNumber(difference.toFixed(decimals));
+  const words = formatNumber(difference, decimals);
   return difference > 0 ? `+${words}` : words;
 }
 

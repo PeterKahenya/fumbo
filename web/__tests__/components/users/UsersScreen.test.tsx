@@ -2,14 +2,18 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { UsersScreen } from "@/components/users/UsersScreen";
+import { getAccess } from "@/lib/api/access";
+import { getTables } from "@/lib/api/catalogue";
 import { ApiError } from "@/lib/api/client";
 import { getSettings } from "@/lib/api/settings";
 import { addUser, changeUser, getUsers, resetPassword } from "@/lib/api/users";
-import { makeSettings, makeUser, uuid } from "../../fixtures";
+import { makeSettings, makeUser, uuid, makeExplorer, makeTable } from "../../fixtures";
 import { renderAs } from "../../render";
 
 vi.mock("@/lib/api/users");
 vi.mock("@/lib/api/settings");
+vi.mock("@/lib/api/access");
+vi.mock("@/lib/api/catalogue");
 vi.mock("next/navigation", () => ({ usePathname: () => "/users", useRouter: () => ({}) }));
 
 const amina = makeUser({
@@ -30,6 +34,11 @@ const lucy = makeUser({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(getAccess).mockResolvedValue([makeExplorer({ id: uuid(3) })]);
+  vi.mocked(getTables).mockResolvedValue([
+    makeTable(),
+    makeTable({ id: uuid(220), visibility: "granted" }),
+  ]);
   vi.mocked(getUsers).mockResolvedValue([amina, brian, lucy]);
   vi.mocked(getSettings).mockResolvedValue(makeSettings());
 });
@@ -161,4 +170,10 @@ test("when the list can't be read, it says so and offers another try", async () 
   expect(await screen.findByRole("alert")).toHaveTextContent("Fumbo can't be reached.");
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await rowOf("Brian Otieno")).toBeTruthy();
+});
+
+test("it says how many tables each person sees", async () => {
+  renderAs("superuser", <UsersScreen />);
+  expect(await (await rowOf("Lucy Chebet")).findByText("1 of 2")).toBeVisible();
+  expect((await rowOf("Brian Otieno")).getByText("All")).toBeVisible();
 });

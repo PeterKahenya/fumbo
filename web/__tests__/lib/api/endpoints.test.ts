@@ -1,8 +1,12 @@
 import type { AxiosAdapter } from "axios";
 import { beforeEach, expect, test, vi } from "vitest";
+import * as access from "@/lib/api/access";
 import * as approvals from "@/lib/api/approvals";
 import * as auth from "@/lib/api/auth";
+import * as catalogue from "@/lib/api/catalogue";
 import { client } from "@/lib/api/client";
+import * as dashboards from "@/lib/api/dashboards";
+import * as data from "@/lib/api/data";
 import * as files from "@/lib/api/files";
 import * as notifications from "@/lib/api/notifications";
 import * as rollbacks from "@/lib/api/rollbacks";
@@ -11,18 +15,28 @@ import * as settings from "@/lib/api/settings";
 import * as tasks from "@/lib/api/tasks";
 import * as users from "@/lib/api/users";
 import { approvalSummary } from "@/lib/types/approvals";
+import { tableSummary } from "@/lib/types/catalogue";
+import { dashboardSummary } from "@/lib/types/dashboards";
 import {
   makeApproval,
+  makeDashboard,
   makeEvents,
+  makeExplorer,
   makeFile,
   makeListedRun,
   makeNotification,
+  makeProvenance,
+  makeResult,
   makeRollback,
+  makeRowPage,
   makeRun,
   makeSettings,
   makeSignedInUser,
+  makeTable,
+  makeTableHistory,
   makeTask,
   makeUser,
+  makeWidget,
   uuid,
 } from "../../fixtures";
 
@@ -60,6 +74,11 @@ const approvalPage = {
   next: uuid(90),
 };
 const notificationPage = { notifications: [makeNotification()], next: null };
+const listedTable = tableSummary.parse(makeTable());
+const listedDashboard = dashboardSummary.parse(makeDashboard());
+const [T, D, W] = [uuid(200), uuid(300), uuid(301)];
+const query = { table_id: T, select: [{ agg: "count" as const }] };
+const note = { title: "Note", spec: { kind: "text" as const, text: "Hello" } };
 const eventPage = { events: makeEvents(["status", { status: "running" }]), next: null };
 
 test.each<[string, () => Promise<unknown>, unknown, unknown, [string, string, unknown?]]>([
@@ -282,6 +301,140 @@ test.each<[string, () => Promise<unknown>, unknown, unknown, [string, string, un
     makeRollback(),
     makeRollback(),
     ["post", `/rollbacks/${uuid(95)}/cancel`],
+  ],
+  [
+    "getTables",
+    () => catalogue.getTables({ q: "rates", taskId: uuid(50) }),
+    { tables: [listedTable] },
+    [listedTable],
+    ["get", `/catalogue?q=rates&task_id=${uuid(50)}`],
+  ],
+  ["getTable", () => catalogue.getTable(T), makeTable(), makeTable(), ["get", `/catalogue/${T}`]],
+  [
+    "getTableView",
+    () => catalogue.getTableView(T),
+    makeDashboard(),
+    makeDashboard(),
+    ["get", `/catalogue/${T}/view`],
+  ],
+  [
+    "getTableHistory",
+    () => catalogue.getTableHistory(T),
+    makeTableHistory(),
+    makeTableHistory(),
+    ["get", `/catalogue/${T}/history`],
+  ],
+  [
+    "setVisibility",
+    () => catalogue.setVisibility(T, "granted"),
+    makeTable(),
+    makeTable(),
+    ["patch", `/catalogue/${T}`, { visibility: "granted" }],
+  ],
+  [
+    "getRows",
+    () => data.getRows(T, 12),
+    makeRowPage(),
+    makeRowPage(),
+    ["get", `/data/${T}/rows?before=12&limit=50`],
+  ],
+  [
+    "getProvenance",
+    () => data.getProvenance(T, 12, uuid(203)),
+    makeProvenance(),
+    makeProvenance(),
+    ["get", `/data/${T}/rows/12/provenance?column_id=${uuid(203)}`],
+  ],
+  [
+    "queryData",
+    () => data.queryData(query),
+    makeResult(),
+    makeResult(),
+    ["post", "/data/query", query],
+  ],
+  [
+    "getAccess",
+    () => access.getAccess(),
+    { explorers: [makeExplorer()] },
+    [makeExplorer()],
+    ["get", "/access"],
+  ],
+  [
+    "setAccess",
+    () => access.setAccess(uuid(3), [T]),
+    makeExplorer(),
+    makeExplorer(),
+    ["put", `/access/${uuid(3)}`, { table_ids: [T] }],
+  ],
+  [
+    "getDashboards",
+    () => dashboards.getDashboards(),
+    { dashboards: [listedDashboard] },
+    [listedDashboard],
+    ["get", "/dashboards"],
+  ],
+  [
+    "createDashboard",
+    () => dashboards.createDashboard("FX desk"),
+    makeDashboard(),
+    makeDashboard(),
+    ["post", "/dashboards", { title: "FX desk" }],
+  ],
+  [
+    "getDashboard",
+    () => dashboards.getDashboard(D),
+    makeDashboard(),
+    makeDashboard(),
+    ["get", `/dashboards/${D}`],
+  ],
+  [
+    "changeDashboard",
+    () => dashboards.changeDashboard(D, { time_range: "1y" }),
+    makeDashboard(),
+    makeDashboard(),
+    ["patch", `/dashboards/${D}`, { time_range: "1y" }],
+  ],
+  [
+    "deleteDashboard",
+    () => dashboards.deleteDashboard(D),
+    "",
+    undefined,
+    ["delete", `/dashboards/${D}`],
+  ],
+  [
+    "publishDashboard",
+    () => dashboards.publishDashboard(D),
+    makeDashboard(),
+    makeDashboard(),
+    ["post", `/dashboards/${D}/publish`],
+  ],
+  [
+    "unpublishDashboard",
+    () => dashboards.unpublishDashboard(D),
+    "",
+    undefined,
+    ["post", `/dashboards/${D}/unpublish`],
+  ],
+  [
+    "addWidget",
+    () => dashboards.addWidget(D, note),
+    makeWidget(),
+    makeWidget(),
+    ["post", `/dashboards/${D}/widgets`, note],
+  ],
+  [
+    "removeWidget",
+    () => dashboards.removeWidget(D, W),
+    "",
+    undefined,
+    ["delete", `/dashboards/${D}/widgets/${W}`],
+  ],
+  [
+    "getWidgetData",
+    () => dashboards.getWidgetData(D, W, "3m"),
+    makeResult(),
+    makeResult(),
+    ["get", `/dashboards/${D}/widgets/${W}/data?time_range=3m`],
   ],
 ])("%s asks the service for what it says", async (_, call, given, expected, request) => {
   answer = given;

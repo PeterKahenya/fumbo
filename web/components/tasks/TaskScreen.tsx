@@ -14,11 +14,13 @@ import { Icon } from "@/components/ui/Icon";
 import { Empty, Loaded, Problem } from "@/components/ui/states";
 import { changeTask, deleteTask, runTask } from "@/lib/api/tasks";
 import { useAction } from "@/lib/hooks/useAction";
+import { useTaskTables } from "@/lib/hooks/useCatalogue";
 import { useTaskRuns } from "@/lib/hooks/useRuns";
 import { useTask } from "@/lib/hooks/useTasks";
 import { showToast } from "@/lib/stores/ui-store";
 import type { RunList } from "@/lib/types/runs";
 import type { Task } from "@/lib/types/tasks";
+import { rowsInWords } from "@/lib/utils/catalogue-words";
 import { countOf, formatDate, formatDateTime } from "@/lib/utils/format";
 import { isActive } from "@/lib/utils/run-words";
 import { toTaskChange, valuesOf } from "@/lib/utils/task-values";
@@ -138,6 +140,7 @@ function TaskPage({ task, onEdit, onChanged }: TaskPageProps) {
           </p>
         </Card>
       </div>
+      <TablesFilled taskId={task.id} />
       <Loaded data={runs} error={error} onRetry={mutate}>
         {(list) => <TaskRuns list={list} />}
       </Loaded>
@@ -157,6 +160,26 @@ function TaskPage({ task, onEdit, onChanged }: TaskPageProps) {
         </ConfirmDialog>
       )}
     </Page>
+  );
+}
+
+function TablesFilled({ taskId }: { taskId: string }) {
+  const { data: tables } = useTaskTables(taskId);
+  if (!tables?.length) return null;
+  return (
+    <Card title="Tables it fills">
+      <ul className="flex flex-wrap gap-x-xl gap-y-sm">
+        {tables.map((table) => (
+          <li key={table.id} className="flex items-center gap-sm">
+            <Icon name="table" size={13} className="text-on-surface-subtle" />
+            <Link href={`/visualize/${table.id}`} className="hover:underline">
+              {table.title}
+            </Link>
+            <span className="text-caption text-on-surface-subtle">{rowsInWords(table)}</span>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 

@@ -31,7 +31,7 @@ from schema.widgets import (
     SqlQuery,
     WidgetDraft,
     WidgetSpec,
-    arrange,
+    place_after,
     query_of,
     tables_of,
 )
@@ -318,7 +318,7 @@ async def add_widget(
     new: NewWidget,
     origin: WidgetOrigin = "user",
 ) -> Widget:
-    """Put a widget on a locked dashboard, below the others unless it has a place.
+    """Put a widget on a locked dashboard, after the others unless it has a place.
 
     Raises:
         ApiError: 404 or 422 if it can't be drawn, or 409 if the dashboard is full.
@@ -332,8 +332,7 @@ async def add_widget(
     ]
     if len(places) >= MAX_WIDGETS:
         raise ApiError(409, "too_many", "This dashboard is full. Remove something first.")
-    below = max((place.y + place.h for place in places), default=0)
-    [place] = [new.layout] if new.layout else arrange([new.spec], top=below)
+    place = new.layout or place_after(places, new.spec)
     [widget] = await add_widgets(session, dashboard.id, [(new, place)], origin)
     await _touch(session, dashboard)
     return widget

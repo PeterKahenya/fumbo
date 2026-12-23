@@ -11,6 +11,8 @@ import { Icon } from "@/components/ui/Icon";
 import { Loaded } from "@/components/ui/states";
 import { changeUser } from "@/lib/api/users";
 import { ApiError } from "@/lib/api/client";
+import { useAccess } from "@/lib/hooks/useAccess";
+import { useTables } from "@/lib/hooks/useCatalogue";
 import { useSettings } from "@/lib/hooks/useSettings";
 import { useUsers } from "@/lib/hooks/useUsers";
 import { showToast } from "@/lib/stores/ui-store";
@@ -27,6 +29,7 @@ type Open = { kind: "add" } | { kind: "name" | "reset" | "deactivate"; person: U
 export function UsersScreen() {
   const { data: users, error, mutate } = useUsers();
   const { data: settings } = useSettings();
+  const seenBy = useSeenBy();
   const [open, setOpen] = useState<Open | null>(null);
   const close = () => setOpen(null);
 
@@ -86,6 +89,7 @@ export function UsersScreen() {
                       <th scope="col">Person</th>
                       <th scope="col">Role</th>
                       <th scope="col">Status</th>
+                      <th scope="col">Tables they see</th>
                       <th scope="col">Last sign-in</th>
                       <th scope="col">
                         <span className="sr-only">Actions</span>
@@ -97,6 +101,7 @@ export function UsersScreen() {
                       <PersonRow
                         key={person.id}
                         person={person}
+                        sees={seenBy(person)}
                         onOpen={(kind) => setOpen({ kind, person })}
                         onRole={(role) =>
                           changeNow(
@@ -152,14 +157,29 @@ export function UsersScreen() {
   );
 }
 
+/** Return a way to say how many of the tables someone sees. */
+function useSeenBy(): (person: User) => string {
+  const { data: explorers } = useAccess();
+  const { data: tables } = useTables();
+  return ({ id, role }) => {
+    if (role !== "explorer") return "All";
+    const given = explorers?.find((explorer) => explorer.id === id)?.table_ids;
+    if (!given || !tables) return "—"; // still being read, or they can't sign in
+    const seen = tables.filter((table) => table.visibility === "all" || given.includes(table.id));
+    return `${seen.length} of ${tables.length}`;
+  };
+}
+
 type PersonRowProps = {
   person: User;
+  /** How many tables they see, in words. */
+  sees: string;
   onOpen: (kind: "name" | "reset" | "deactivate") => void;
   onRole: (role: GivenRole) => void;
   onReactivate: () => void;
 };
 
-function PersonRow({ person, onOpen, onRole, onReactivate }: PersonRowProps) {
+function PersonRow({ person, sees, onOpen, onRole, onReactivate }: PersonRowProps) {
   const isSuperuser = person.role === "superuser";
   return (
     <tr>
@@ -193,6 +213,7 @@ function PersonRow({ person, onOpen, onRole, onReactivate }: PersonRowProps) {
       <td>
         <Status person={person} />
       </td>
+      <td className="figure text-on-surface-muted">{sees}</td>
       <td className="figure text-on-surface-subtle">
         {person.last_login_at ? formatWhen(person.last_login_at) : "Never"}
       </td>

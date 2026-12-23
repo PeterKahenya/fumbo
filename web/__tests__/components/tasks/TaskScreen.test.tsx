@@ -2,22 +2,25 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { TaskScreen } from "@/components/tasks/TaskScreen";
+import { getTables } from "@/lib/api/catalogue";
 import { ApiError } from "@/lib/api/client";
 import { getRuns } from "@/lib/api/runs";
 import { getSettings } from "@/lib/api/settings";
 import { changeTask, deleteTask, getTask, runTask } from "@/lib/api/tasks";
-import { makeListedRun, makeRun, makeSettings, makeTask, uuid } from "../../fixtures";
+import { makeListedRun, makeRun, makeSettings, makeTask, uuid, makeTable } from "../../fixtures";
 import { renderAs } from "../../render";
 
 const push = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/api/tasks");
 vi.mock("@/lib/api/runs");
 vi.mock("@/lib/api/settings");
+vi.mock("@/lib/api/catalogue");
 vi.mock("next/navigation", () => ({ usePathname: () => "/tasks", useRouter: () => ({ push }) }));
 
 const id = uuid(50);
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(getTables).mockResolvedValue([makeTable()]);
   vi.mocked(getTask).mockResolvedValue(makeTask());
   vi.mocked(getSettings).mockResolvedValue(makeSettings());
   vi.mocked(getRuns).mockResolvedValue({
@@ -110,4 +113,13 @@ test("a task that is gone says so", async () => {
   vi.mocked(getTask).mockRejectedValue(new ApiError(404, "not_found", "That task doesn't exist."));
   renderAs("admin", <TaskScreen id={id} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("That task doesn't exist.");
+});
+
+test("the tables a task fills are listed", async () => {
+  renderAs("admin", <TaskScreen id={id} />);
+  expect(await screen.findByRole("link", { name: "Exchange rates" })).toHaveAttribute(
+    "href",
+    `/visualize/${uuid(200)}`,
+  );
+  expect(getTables).toHaveBeenCalledWith({ taskId: id });
 });

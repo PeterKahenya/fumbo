@@ -93,12 +93,15 @@ export function Sidebar() {
         <Logo markOnly className="mx-auto hidden h-[20px] max-lg:block" />
       </Link>
       <NavItem href="/" icon="home" label="Home" />
+      <NavItem href="/visualize" icon="tables" label="Data tables" />
+      <NavItem href="/dashboards" icon="dashboards" label="Dashboards" />
       {isAdmin(user) && (
         <>
           <div className="figure px-[9px] pt-[14px] pb-xs text-eyebrow text-on-surface-subtle max-lg:sr-only">
             ADMIN
           </div>
           <AdminWork />
+          <NavItem href="/access" icon="access" label="Access" />
           <NavItem href="/settings" icon="settings" label="Settings" />
           {user.role === "superuser" && <NavItem href="/users" icon="users" label="Users" />}
         </>

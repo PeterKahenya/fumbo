@@ -59,3 +59,8 @@ test.each([
 ])("a column is described by what it holds", (of, words) => {
   expect(describeType(of)).toBe(words);
 });
+
+test("a figure that was worked out isn't written to its last digit", () => {
+  expect(formatValue(91.66125538461539)).toBe("91.6613");
+  expect(formatValue("91.66125538461539")).toBe("91.66125538461539");
+});

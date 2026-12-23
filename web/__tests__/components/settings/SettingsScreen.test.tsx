@@ -2,16 +2,22 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { SettingsScreen } from "@/components/settings/SettingsScreen";
+import { getDashboards } from "@/lib/api/dashboards";
 import { ApiError } from "@/lib/api/client";
 import { changeSettings, getSettings } from "@/lib/api/settings";
-import { makeSettings } from "../../fixtures";
+import { makeSettings, makeDashboard, uuid } from "../../fixtures";
 import { renderAs } from "../../render";
 
 vi.mock("@/lib/api/settings");
+vi.mock("@/lib/api/dashboards");
 vi.mock("next/navigation", () => ({ usePathname: () => "/settings", useRouter: () => ({}) }));
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(getDashboards).mockResolvedValue([
+    makeDashboard({ title: "FX desk" }),
+    makeDashboard({ id: uuid(310), scope: "shared" }),
+  ]);
   vi.mocked(getSettings).mockResolvedValue(makeSettings());
 });
 
@@ -72,4 +78,15 @@ test("a refusal keeps the changes and says why", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Try again.");
   expect(screen.getByText("Unsaved changes")).toBeVisible();
+});
+
+test("admins choose which shared dashboard leads Home", async () => {
+  vi.mocked(changeSettings).mockResolvedValue(makeSettings({ home_dashboard_id: uuid(310) }));
+  renderAs("admin", <SettingsScreen />);
+  const choice = await screen.findByLabelText("Dashboard on Home");
+  await screen.findByRole("option", { name: "Macro weekly" });
+  expect(screen.queryByRole("option", { name: "FX desk" })).not.toBeInTheDocument();
+  await userEvent.selectOptions(choice, "Macro weekly");
+  await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+  expect(changeSettings).toHaveBeenCalledWith({ home_dashboard_id: uuid(310) });
 });

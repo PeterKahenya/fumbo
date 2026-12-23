@@ -16,6 +16,7 @@ import { formatDate } from "@/lib/utils/format";
 import {
   ApprovalTimeout,
   EmailSwitches,
+  HomeDashboard,
   NewTableVisibility,
   WatchInterval,
 } from "./SettingsControls";
@@ -89,6 +90,13 @@ function SettingsForm({ saved, onSaved }: SettingsFormProps) {
         hint="Who can see a table when Fumbo creates one."
       >
         <NewTableVisibility {...controls} />
+      </Section>
+      <Section
+        icon="home"
+        title="Home"
+        hint="The shared dashboard whose figures lead everyone's home page."
+      >
+        <HomeDashboard {...controls} />
       </Section>
       {isSuperuser && (
         <Section icon="users" title="Sign-up" hint="Only the superuser can change this.">

@@ -108,6 +108,24 @@ type SwitchProps = {
   onChange: (isOn: boolean) => void;
 };
 
+/** The switch by itself, for where its name is already in sight. */
+export function Toggle({ label, isOn, onChange }: Omit<SwitchProps, "hint">) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={isOn}
+      aria-label={label}
+      onClick={() => onChange(!isOn)}
+      className={`flex h-[20px] w-[34px] shrink-0 rounded-full p-xxs transition-colors duration-150 ${isOn ? "bg-accent" : "bg-control-off"}`}
+    >
+      <span
+        className={`size-[16px] rounded-full bg-surface transition-transform duration-150 ${isOn ? "translate-x-[14px]" : ""}`}
+      />
+    </button>
+  );
+}
+
 /** A setting that is on or off, with its name to the left. */
 export function Switch({ label, hint, isOn, onChange }: SwitchProps) {
   return (
@@ -116,18 +134,7 @@ export function Switch({ label, hint, isOn, onChange }: SwitchProps) {
         <div className="text-body-sm">{label}</div>
         {hint && <div className="text-caption text-on-surface-subtle">{hint}</div>}
       </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={isOn}
-        aria-label={label}
-        onClick={() => onChange(!isOn)}
-        className={`flex h-[20px] w-[34px] shrink-0 rounded-full p-xxs transition-colors duration-150 ${isOn ? "bg-accent" : "bg-control-off"}`}
-      >
-        <span
-          className={`size-[16px] rounded-full bg-surface transition-transform duration-150 ${isOn ? "translate-x-[14px]" : ""}`}
-        />
-      </button>
+      <Toggle label={label} isOn={isOn} onChange={onChange} />
     </div>
   );
 }

@@ -9,6 +9,18 @@ import {
   type Operation,
   type Preview,
 } from "@/lib/types/approvals";
+import { explorerAccess, type ExplorerAccess } from "@/lib/types/access";
+import {
+  column,
+  table,
+  tableHistory,
+  type Column,
+  type Table,
+  type TableHistory,
+} from "@/lib/types/catalogue";
+import { dashboard, widget, type Dashboard, type Widget } from "@/lib/types/dashboards";
+import { provenance, rowPage, type Provenance, type RowPage } from "@/lib/types/data";
+import { queryResult, type QueryResult } from "@/lib/types/widgets";
 import { file, type StoredFile } from "@/lib/types/files";
 import { notification, type Notification } from "@/lib/types/notifications";
 import {
@@ -283,6 +295,187 @@ export function makeRollback(extra: Partial<Rollback> = {}): Rollback {
     started_at: null,
     finished_at: null,
     error: null,
+    ...extra,
+  });
+}
+
+export function makeColumn(extra: Partial<Column> = {}): Column {
+  return column.parse({
+    id: uuid(203),
+    title: "Mean",
+    description: "The average of buying and selling.",
+    type: "number",
+    format: null,
+    decimals: 4,
+    is_key: false,
+    is_required: true,
+    refers_to: null,
+    ...extra,
+  });
+}
+
+const dateColumn = makeColumn({
+  id: uuid(201),
+  title: "Date",
+  description: "The day the rate applies to.",
+  type: "string",
+  format: "date",
+  decimals: null,
+  is_key: true,
+});
+const currencyColumn = makeColumn({
+  id: uuid(202),
+  title: "Currency",
+  description: "Which currency the rate is for.",
+  type: "string",
+  decimals: null,
+  is_key: true,
+});
+
+/** Exchange rates: a date, a currency and the mean rate. */
+export function makeTable(extra: Partial<Table> = {}): Table {
+  return table.parse({
+    id: uuid(200),
+    title: "Exchange rates",
+    description: "Daily indicative rates of the Kenya shilling.",
+    visibility: "all",
+    filled_by: [{ id: uuid(50), name: "CBK weekly bulletin" }],
+    column_count: 3,
+    row_count: 18_204,
+    row_count_is_estimate: false,
+    last_changed_at: "2026-12-11T12:30:00Z",
+    columns: [dateColumn, currencyColumn, makeColumn()],
+    related: [],
+    ...extra,
+  });
+}
+
+export function makeRowPage(extra: Partial<RowPage> = {}): RowPage {
+  return rowPage.parse({
+    columns: makeTable().columns,
+    rows: [
+      { id: 12, values: ["2026-12-11", "US dollar", "129.3100"] },
+      { id: 11, values: ["2026-12-11", "Euro", "151.4022"] },
+    ],
+    next: null,
+    ...extra,
+  });
+}
+
+export function makeProvenance(extra: Partial<Provenance> = {}): Provenance {
+  return provenance.parse({
+    run: { ...theRun, id: uuid(147), number: 147 },
+    stored_at: "2026-12-11T12:30:00Z",
+    source: {
+      kind: "web_page",
+      name: "https://www.centralbank.go.ke/weekly-bulletin",
+      retrieved_at: "2026-12-11T12:30:00Z",
+    },
+    section: { index: 2, title: "Indicative exchange rates", pages: [2] },
+    is_revised: false,
+    pending_revision: null,
+    ...extra,
+  });
+}
+
+export function makeTableHistory(extra: Partial<TableHistory> = {}): TableHistory {
+  const run = { ...theRun, id: uuid(147), number: 147 };
+  const at = "2026-12-11T12:30:00Z";
+  const nothing = { inserted: 0, updated: 0, deleted: 0, is_undone: false };
+  return tableHistory.parse({
+    runs: [
+      { ...nothing, run, at, changes: [], inserted: 62, updated: 4 },
+      {
+        ...nothing,
+        run: { ...run, id: uuid(36), number: 36 },
+        at: "2026-03-13T12:30:00Z",
+        changes: [{ kind: "add_column", column_title: "Mean" }],
+        is_undone: true,
+      },
+    ],
+    columns: [{ column_id: uuid(203), run, at }],
+    ...extra,
+  });
+}
+
+/** A line chart of the mean rate, a line for each currency. */
+export const lineSpec = {
+  kind: "chart",
+  chart: "line",
+  query: {
+    table_id: uuid(200),
+    select: [
+      { column_id: uuid(201) },
+      { column_id: uuid(203), agg: "avg" },
+      { column_id: uuid(202) },
+    ],
+  },
+  x: 0,
+  y: [1],
+  series: 2,
+};
+
+/** The latest mean rate. */
+export const rateSpec = {
+  kind: "stat",
+  query: { table_id: uuid(200), select: [{ column_id: uuid(201) }, { column_id: uuid(203) }] },
+  value: 1,
+  time: 0,
+  context: "Mean rate",
+};
+
+export function makeResult(extra: Partial<QueryResult> = {}): QueryResult {
+  const [day, currency, mean] = makeTable().columns;
+  return queryResult.parse({
+    columns: [day, mean, currency],
+    rows: [
+      ["2026-12-11", "129.3300", "US dollar"],
+      ["2026-12-11", "151.0000", "Euro"],
+      ["2026-12-18", "129.3100", "US dollar"],
+      ["2026-12-18", "151.4022", "Euro"],
+    ],
+    is_cut_short: false,
+    ...extra,
+  });
+}
+
+export function makeWidget(extra: Partial<Widget> = {}): Widget {
+  return widget.parse({
+    id: uuid(301),
+    title: "Mean rate over time",
+    spec: lineSpec,
+    layout: { x: 0, y: 0, w: 6, h: 5 },
+    origin: "user",
+    ...extra,
+  });
+}
+
+export function makeDashboard(extra: Partial<Dashboard> = {}): Dashboard {
+  const widgets = extra.widgets ?? [makeWidget()];
+  return dashboard.parse({
+    id: uuid(300),
+    title: "Macro weekly",
+    scope: "personal",
+    author: "Amina Wanjiru",
+    table_id: null,
+    is_default: false,
+    updated_at: "2026-12-11T12:30:00Z",
+    widget_count: widgets.length,
+    pinned_count: widgets.filter(({ origin }) => origin === "pinned_answer").length,
+    time_range: "all",
+    can_edit: true,
+    widgets,
+    hidden_widget_count: 0,
+    ...extra,
+  });
+}
+
+export function makeExplorer(extra: Partial<ExplorerAccess> = {}): ExplorerAccess {
+  return explorerAccess.parse({
+    id: uuid(3),
+    name: "Grace Njeri",
+    email: "grace.njeri@example.com",
+    table_ids: [],
     ...extra,
   });
 }

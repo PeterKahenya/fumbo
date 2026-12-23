@@ -150,7 +150,6 @@ async def test_layout_changes_are_saved_together(
     made = await _make(with_access, _count(world), _count(world, "exchange_rates"))
     path = f"/api/dashboards/{made['id']}"
     first, second = (w["id"] for w in made["widgets"])
-    assert [w["layout"]["y"] for w in made["widgets"]] == [0, 2]  # each below the last
     layout = [
         {"id": first, "x": 6, "y": 0, "w": 6, "h": 3},
         {"id": second, "x": 0, "y": 0, "w": 6, "h": 3},
@@ -163,6 +162,18 @@ async def test_layout_changes_are_saved_together(
     assert [{"id": w["id"], **w["layout"]} for w in again["widgets"]] == layout
     assert again["time_range"] == "1y"
     assert again["updated_at"] > made["updated_at"]
+
+
+async def test_a_widget_goes_beside_the_last_one_if_there_is_room(
+    with_access: httpx.AsyncClient, world: World
+) -> None:
+    note = {"title": "A note", "spec": {"kind": "text", "text": "Provisional."}}
+    counts = [_count(world)] * 3
+
+    made = await _make(with_access, *counts, note, _count(world))
+
+    places = [(w["layout"]["x"], w["layout"]["y"]) for w in made["widgets"]]
+    assert places == [(0, 0), (3, 0), (6, 0), (0, 2), (6, 2)]
 
 
 @pytest.mark.parametrize(

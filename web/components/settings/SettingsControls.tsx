@@ -1,4 +1,5 @@
-import { Choices, Switch } from "@/components/ui/fields";
+import { Choices, SelectField, Switch } from "@/components/ui/fields";
+import { useDashboards } from "@/lib/hooks/useDashboards";
 import type { Settings, SettingsChange } from "@/lib/types/settings";
 import { formatSpan } from "@/lib/utils/format";
 
@@ -89,5 +90,26 @@ export function NewTableVisibility({ settings, onChange }: ControlProps) {
       value={settings.new_table_visibility}
       onChange={(value) => onChange({ new_table_visibility: value })}
     />
+  );
+}
+
+/** Which dashboard's figures everyone meets first. Only shared ones are there for everyone. */
+export function HomeDashboard({ settings, onChange }: ControlProps) {
+  const { data } = useDashboards();
+  const shared = data?.filter(({ scope }) => scope === "shared") ?? [];
+  return (
+    <SelectField
+      label="Dashboard on Home"
+      value={settings.home_dashboard_id ?? ""}
+      onChange={(event) => onChange({ home_dashboard_id: event.target.value || null })}
+      hint={data && !shared.length ? "Share a dashboard first, then choose it here." : undefined}
+    >
+      <option value="">None</option>
+      {shared.map(({ id, title }) => (
+        <option key={id} value={id}>
+          {title}
+        </option>
+      ))}
+    </SelectField>
   );
 }

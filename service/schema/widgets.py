@@ -4,7 +4,7 @@ The web holds the same shapes in `lib/types/widgets.ts`. Tables and columns are 
 so a widget keeps working when the agent renames them.
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
@@ -276,3 +276,13 @@ def arrange(specs: Iterable[WidgetSpec], top: int = 0) -> list[Place]:
         places.append(Place(x=x, y=y, w=w, h=h))
         x, tallest = x + w, max(tallest, h)
     return places
+
+
+def place_after(places: Sequence[Place], spec: WidgetSpec) -> Place:
+    """Find a place for one more widget: beside the last ones if it fits, or else below them."""
+    [place] = arrange([spec], top=max((there.y + there.h for there in places), default=0))
+    last_row = max((there.y for there in places), default=0)
+    right = max((there.x + there.w for there in places if there.y + there.h > last_row), default=0)
+    if right + place.w > GRID_COLUMNS:
+        return place
+    return place.model_copy(update={"x": right, "y": last_row})
