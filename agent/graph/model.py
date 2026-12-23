@@ -1,4 +1,6 @@
-"""The language model behind the extraction agent (architecture §5.4, plan §2.4).
+"""Building a language model from its name (architecture §5.4, plan §2.4).
+
+The agent and the service each have a copy of this file, and a test keeps them the same.
 
 Models are named `provider:model`, so switching provider is a change of setting.
 `fake:<path>` names a scripted model for tests: a JSON file of turns, each with the
@@ -6,6 +8,8 @@ message and tool calls the model should return, played back in order.
 """
 
 import json
+import logging
+import os
 import re
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
@@ -22,8 +26,10 @@ from pydantic import BaseModel, JsonValue, ValidationError
 
 from config import ConfigurationError, Environment
 
+logger = logging.getLogger(__name__)
+
 FAKE_PROVIDER = "fake"
-MODEL_TIMEOUT_SECONDS = 300  # a long section of a document can take minutes to answer
+MODEL_TIMEOUT_SECONDS = 300  # an answer about a long document can take minutes
 MODEL_MAX_RETRIES = 3  # rides out brief provider outages without stalling a run for long
 
 # OpenAI's reasoning models only combine reasoning with tools on the Responses API.
@@ -57,13 +63,18 @@ def make_model(spec: str, environment: Environment) -> BaseChatModel:
         if environment == "production":
             raise ConfigurationError("Scripted `fake:` models can't be used in production.")
         return _scripted_model(Path(model))
+    options = _PROVIDER_OPTIONS.get(provider, {})
+    if provider == "openai" and not os.environ.get("OPENAI_API_KEY"):
+        # Everything that doesn't need the model still works, and what does says it failed.
+        logger.warning("OPENAI_API_KEY isn't set, so the language model will refuse every request")
+        options = options | {"api_key": "not-set"}
     try:
         chat_model = init_chat_model(
             model,
             model_provider=provider,
             timeout=MODEL_TIMEOUT_SECONDS,
             max_retries=MODEL_MAX_RETRIES,
-            **_PROVIDER_OPTIONS.get(provider, {}),
+            **options,
         )
     except ImportError as e:
         raise ConfigurationError(

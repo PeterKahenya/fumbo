@@ -1,11 +1,20 @@
-# Development environment (architecture §8).
+# Development environment (architecture §8). Copy .env.example to .env first, then:
+#   docker compose up --build
 #
-# For now this runs the backing services only. The application services (migrate,
-# service, worker, beat, web) join as their skeletons land; the worker and beat wait
-# for the service's migrations, because the agent expects the management tables to
-# exist and never creates them.
+# The web application joins when it exists.
 
 name: fumbo
+
+# Inside Compose the other services have their own host names, so these replace the
+# localhost addresses that .env holds for running things on the host.
+x-addresses: &addresses
+  MIGRATION_DATABASE_URL: postgresql+psycopg://fumbo_owner:fumbo_owner@db:5432/fumbo
+  SERVICE_DATABASE_URL: postgresql+psycopg://fumbo_service:fumbo_service@db:5432/fumbo
+  AGENT_DATABASE_URL: postgresql+psycopg://fumbo_agent:fumbo_agent@db:5432/fumbo
+  READER_DATABASE_URL: postgresql+psycopg://fumbo_reader:fumbo_reader@db:5432/fumbo
+  REDIS_URL: redis://redis:6379/0
+  SMTP_HOST: mailpit
+  FILES_ROOT: /srv/fumbo/files
 
 services:
   db:
@@ -15,7 +24,8 @@ services:
     volumes:
       - pg-data:/var/lib/postgresql          # PostgreSQL 18 images keep data under this directory
       - ./deploy/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
-    healthcheck: { test: pg_isready -U postgres -d fumbo, interval: 5s, retries: 10 }
+    # Over TCP: while it sets itself up, PostgreSQL answers only on its socket.
+    healthcheck: { test: pg_isready -h 127.0.0.1 -U postgres -d fumbo, interval: 5s, retries: 10 }
 
   redis:
     image: redis:7-alpine
@@ -25,6 +35,42 @@ services:
   mailpit:
     image: axllent/mailpit
     ports: ["127.0.0.1:8025:8025", "127.0.0.1:1025:1025"]  # web UI, SMTP
+
+  migrate:                                   # updates the database, then exits
+    build: { context: ./service, target: dev }
+    command: sh -c "alembic upgrade head && python cli.py bootstrap"
+    env_file: .env
+    environment: *addresses
+    volumes: ["./service:/app"]
+    depends_on: { db: { condition: service_healthy } }
+
+  service:
+    build: { context: ./service, target: dev }
+    env_file: .env
+    environment: *addresses
+    ports: ["127.0.0.1:8000:8000"]
+    volumes: ["./service:/app", "./.data/files:/srv/fumbo/files"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  worker:
+    build: { context: ./agent, target: dev }
+    command: watchfiles --filter python "celery -A main worker -Q runs,default --loglevel=info" .
+    env_file: .env
+    environment: *addresses
+    volumes: ["./agent:/app", "./.data/files:/srv/fumbo/files"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  beat:                                      # talks only to Redis
+    build: { context: ./agent, target: dev }
+    command: celery -A main beat --schedule /tmp/celerybeat-schedule --loglevel=info
+    env_file: .env
+    environment: *addresses
+    volumes: ["./agent:/app"]
+    depends_on: { redis: { condition: service_healthy } }
 
 volumes:
   pg-data:

@@ -101,7 +101,7 @@ it("describes a weekly schedule in plain words", () => {
 - **Committing mode** (`@pytest.mark.committing`): code that uses connections of its own (the reader role, advisory locks, races between two workers, Celery tasks) gets a fresh clone of the template, dropped afterwards.
 - Tests connect with the same roles as production: the service as `fumbo_service` and `fumbo_reader`, the agent as `fumbo_agent` and `fumbo_reader`. A test that passes only as a database superuser proves nothing.
 - The agent's test job applies the service's migrations first (§10.2), because the agent reflects the management tables.
-- Until the service's migrations exist, the agent's tests load a stand-in, `agent/tests/sql/management.sql`, holding only the management tables the agent needs, in the shapes of §4.2 and with the agent grants of §4.1. It is deleted once the agent's tests can apply the migrations.
+- The agent's tests apply the service's migrations too, by running `alembic upgrade head` in the service's own environment. So both applications are always tested against the same tables.
 
 ### 2.3 Redis, Celery, email and time
 
@@ -147,7 +147,7 @@ A small, fixed world shared by tests, development and end-to-end runs. The names
 - **Runs:** CBK weekly bulletin #146 and #147, completed, with events, operations, journal entries and a snapshot.
 - **Data tables:** Exchange rates (visible to all explorers, linked to Currencies), Treasury bill auctions, and Domestic debt (only explorers given access), a few hundred rows each, every row with provenance.
 
-`service/tests/world.py` and `agent/tests/world.py` build it for tests, and `cli.py seed` for development and end-to-end runs. Data tables are created through the agent's database role with the system columns, keys and references of §4.3, so service tests see what production would.
+`service/seed.py` builds it, for the service's tests (the `world` fixture), and through `cli.py seed` for development and end-to-end runs. A test of the agent's checks that it's a world the agent can work with. Data tables are created through the agent's database role with the system columns, keys and references of §4.3, so service tests see what production would.
 
 ### 2.8 Test tooling to add
 
@@ -159,7 +159,7 @@ These are test-only additions to the stack in §2, confirmed in F0:
 
 ### 2.9 Coverage and speed
 
-- CI fails below 85% line coverage for each Python application and for `web/lib`, and below 95% for the modules that enforce safety: `agent/crud/ddl.py`, `agent/utils.py`, `agent/sources/fetch.py`, `agent/graph/middleware.py`, `service/utils/sql_guard.py` and `service/dependencies.py`.
+- CI fails below 85% line coverage for each Python application and for `web/lib`, and below 95% for the modules that enforce safety: `agent/crud/ddl.py`, `agent/sql_guard.py`, `agent/utils.py`, `agent/sources/fetch.py`, `agent/graph/middleware.py`, `service/sql_guard.py`, `service/utils/sql_queries.py` and `service/dependencies.py`.
 - Fast by default: a pure unit test takes well under a second, and each application's suite runs in under 3 minutes in CI with xdist. Tests that convert real PDFs with docling are marked `slow` and run in their own CI step, with docling's models cached.
 
 ---
@@ -808,7 +808,7 @@ Tests first:
 - `GET /catalogue?q=` returns only allowed tables, searched by title, description and column titles, filterable by the task that fills them, with row and column counts and the time of the last change.
 - `GET /catalogue/{id}` returns the table's columns (titles, descriptions, and how each is written) and its related tables in both directions, only those allowed. A table the caller can't see answers 404, not 403, so its existence isn't revealed.
 - `GET /data/{id}/rows?after=&limit=` pages by `_row_id`, at most 200 rows a page, columns in order and system columns hidden.
-- `GET /data/{id}/rows/{row_id}/provenance?column=` returns the run (its task, number and time), the source and when it was retrieved, the section with its pages, and whether the value was revised. Admins also get a link to the run and any revision waiting for approval.
+- `GET /data/{id}/rows/{row_id}/provenance?column_id=` returns the run (its task, number and time), the source and when it was retrieved, the section with its pages, and whether the value was revised. Admins also get a link to the run and any revision waiting for approval.
 - All four routes join the leak harness.
 
 **F17.2 Catalogue and table screens**

@@ -1,0 +1,125 @@
+{
+  "accepted": {
+    "a line chart": {
+      "kind": "chart",
+      "chart": "line",
+      "query": {
+        "table_id": "0198c5a0-0000-7000-8000-000000000001",
+        "select": [
+          { "column_id": "0198c5a0-0000-7000-8000-000000000002", "bucket": "week" },
+          { "column_id": "0198c5a0-0000-7000-8000-000000000003", "agg": "avg" },
+          { "column_id": "0198c5a0-0000-7000-8000-000000000004" }
+        ],
+        "filters": [
+          { "column_id": "0198c5a0-0000-7000-8000-000000000004", "op": "in", "value": ["USD", "EUR"] }
+        ],
+        "order_by": [{ "position": 0 }],
+        "limit": 500
+      },
+      "x": 0,
+      "y": [1],
+      "series": 2
+    },
+    "a stat with its change and sparkline": {
+      "kind": "stat",
+      "query": {
+        "table_id": "0198c5a0-0000-7000-8000-000000000001",
+        "select": [
+          { "column_id": "0198c5a0-0000-7000-8000-000000000002" },
+          { "column_id": "0198c5a0-0000-7000-8000-000000000003" }
+        ]
+      },
+      "value": 1,
+      "time": 0,
+      "context": "Mean rate"
+    },
+    "a count of rows": {
+      "kind": "stat",
+      "query": {
+        "table_id": "0198c5a0-0000-7000-8000-000000000001",
+        "select": [{ "agg": "count" }]
+      },
+      "value": 0
+    },
+    "a table": {
+      "kind": "table",
+      "query": {
+        "table_id": "0198c5a0-0000-7000-8000-000000000001",
+        "select": [{ "column_id": "0198c5a0-0000-7000-8000-000000000002" }]
+      }
+    },
+    "raw rows": { "kind": "raw_rows", "table_id": "0198c5a0-0000-7000-8000-000000000001" },
+    "text": { "kind": "text", "text": "Rates are the bank's own." }
+  },
+  "refused": {
+    "a kind nobody draws": { "kind": "pie", "text": "x" },
+    "a field nobody knows": { "kind": "text", "text": "x", "html": "<b>x</b>" },
+    "text that says nothing": { "kind": "text", "text": " " },
+    "an axis that isn't selected": {
+      "kind": "chart",
+      "chart": "bar",
+      "query": {
+        "table_id": "0198c5a0-0000-7000-8000-000000000001",
+        "select": [{ "column_id": "0198c5a0-0000-7000-8000-000000000002" }]
+      },
+      "x": 0,
+      "y": [1]
+    },
+    "a chart without a figure": {
+      "kind": "chart",
+      "chart": "bar",
+      "query": {
+        "table_id": "0198c5a0-0000-7000-8000-000000000001",
+        "select": [{ "column_id": "0198c5a0-0000-7000-8000-000000000002" }]
+      },
+      "x": 0,
+      "y": []
+    },
+    "nothing selected": {
+      "kind": "table",
+      "query": { "table_id": "0198c5a0-0000-7000-8000-000000000001", "select": [] }
+    },
+    "an average of nothing": {
+      "kind": "table",
+      "query": {
+        "table_id": "0198c5a0-0000-7000-8000-000000000001",
+        "select": [{ "agg": "avg" }]
+      }
+    },
+    "an aggregate nobody allows": {
+      "kind": "table",
+      "query": {
+        "table_id": "0198c5a0-0000-7000-8000-000000000001",
+        "select": [{ "column_id": "0198c5a0-0000-7000-8000-000000000002", "agg": "string_agg" }]
+      }
+    },
+    "a column by name": {
+      "kind": "table",
+      "query": {
+        "table_id": "0198c5a0-0000-7000-8000-000000000001",
+        "select": [{ "column_id": "kes_per_unit" }]
+      }
+    },
+    "an order by something not selected": {
+      "kind": "table",
+      "query": {
+        "table_id": "0198c5a0-0000-7000-8000-000000000001",
+        "select": [{ "column_id": "0198c5a0-0000-7000-8000-000000000002" }],
+        "order_by": [{ "position": 3 }]
+      }
+    },
+    "a heat map without its second axis": {
+      "kind": "chart",
+      "chart": "heatmap",
+      "query": {
+        "table_id": "0198c5a0-0000-7000-8000-000000000001",
+        "select": [
+          { "column_id": "0198c5a0-0000-7000-8000-000000000002" },
+          { "column_id": "0198c5a0-0000-7000-8000-000000000003" }
+        ]
+      },
+      "x": 0,
+      "y": [1]
+    }
+  }
+}

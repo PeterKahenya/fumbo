@@ -210,26 +210,39 @@ service/
 ├── dependencies.py      # sessions, current_user, require_role, allowed_tables
 ├── security.py          # password hashing, session cookie (JWT), Origin check
 ├── celery_client.py     # a Celery app used only to send tasks to the agent by name
-├── cli.py               # bootstrap (superuser from env), dev seed data
+├── cli.py               # bootstrap (superuser from env), seed (development and end-to-end runs)
+├── seed.py              # the seed world: made-up tables, runs and people
 ├── models/              # SQLAlchemy ORM models: the single definition of the management schema
 │   ├── base.py          # DeclarativeBase with schema="management", naming conventions
 │   ├── users.py  settings.py  tasks.py  runs.py  approvals.py
-│   ├── schema_description.py  journal.py  dashboards.py  assistant.py  notifications.py
+│   ├── access.py  schema_description.py  journal.py  dashboards.py  conversations.py  notifications.py
 ├── schema/              # Pydantic request/response models, same split as models/
-│   └── widgets.py       # widget and answer-part specs (mirrored by web/lib/types/widgets.ts)
+│   ├── widgets.py       # widget specs (mirrored by web/lib/types/widgets.ts)
+│   └── conversations.py # the parts of an answer
 ├── crud/                # database access functions, same split as models/
 ├── api/                 # APIRouters, thin: validate → crud → respond
 │   ├── auth.py  users.py  settings.py  files.py  tasks.py  runs.py  approvals.py
-│   ├── catalogue.py  data.py  access.py  dashboards.py  assistant.py  notifications.py  health.py
-│   ├── home.py  search.py
+│   ├── catalogue.py  data.py  access.py  dashboards.py  conversations.py  notifications.py  health.py
+│   ├── home.py          # Home and search
 ├── assistant/           # the read-only AI assistant and the starting-layout generator (§6.5)
-│   ├── agent.py  tools.py  layout.py
+│   ├── answer.py        # one question → the agent, its limits, and its words as they arrive
+│   ├── tools.py         # list_tables, describe_table, run_query
+│   ├── parts.py         # what the model answers → parts that can be shown
+│   ├── layout.py        # starting layouts
+│   ├── untrusted.py     # marks what came from documents as data
 │   └── prompts/
 ├── utils/
-│   ├── sse.py           # SSE response helpers (heartbeats, Last-Event-ID replay)
-│   ├── sql_guard.py     # the SQL check (§6.3): one SELECT, allowed tables and functions
+│   ├── files.py         # the shared file storage: safe names and paths, streamed uploads
+│   ├── schedule.py      # when a recurring task runs next
+│   ├── attempts.py      # counts sign-in attempts and questions in Redis
+│   ├── live.py          # one Redis subscription per process, shared by everyone who follows a run
+│   ├── run_stream.py    # a run's log, then its live events
+│   ├── sse.py           # server-sent events
+│   ├── reader.py        # queries on extracted data, as the read-only role
+│   ├── sql_queries.py   # SQL that is kept: names ↔ IDs, checked again for each reader
 │   ├── query_builder.py # widget query spec → SQLAlchemy Core
 │   └── pagination.py
+├── sql_guard.py         # the SQL check (§6.3); the agent has the same file
 ├── alembic/             # migrations for the management schema only
 ├── alembic.ini
 ├── evals/               # agreed sample questions and expected answers (spec prerequisite 6)
@@ -303,7 +316,8 @@ agent/
 │   ├── snapshot.py      # content-addressed snapshots of everything a run reads, and their converted sections
 │   ├── load.py          # a run's source: read, snapshot, convert, record; is it unchanged?
 │   └── wrap.py          # wraps source text in the run's own tag and escapes look-alikes
-├── utils.py             # identifier checks and quoting, the SQL check (§6.3), hashing
+├── sql_guard.py         # the SQL check (§6.3); the service has the same file
+├── utils.py             # makes text from models and documents fit to store
 ├── evals/               # agreed sample sources and expected results (spec prerequisite 6)
 ├── tests/
 ├── pyproject.toml  uv.lock  Dockerfile
@@ -707,6 +721,7 @@ erDiagram
         uuid data_table_id FK "set for a table's own view"
         bool is_default "where pinned answers go"
         text title
+        time_range time_range "all, or 1 month to 2 years"
         timestamptz published_at "shared dashboards"
         timestamptz created_at
         timestamptz updated_at
@@ -730,7 +745,7 @@ erDiagram
     conversations {
         uuid id PK
         uuid user_id FK
-        text title
+        text title "the first question"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -738,7 +753,7 @@ erDiagram
         uuid id PK
         uuid conversation_id FK
         message_role role "user or assistant"
-        jsonb parts "text, chart, table and ui parts"
+        jsonb parts "text, chart, table, ui, notice, follow_ups and trace"
         timestamptz created_at
     }
     message_tables {
@@ -839,7 +854,8 @@ Every value can be traced to its run and source (spec 10):
 - **Run → source.** `runs.source_id` → `sources`: the file path or URL, `sha256`, the time it was retrieved, and a snapshot.
 - **Snapshots** are content-addressed (`snapshots/<sha256>`) and never change, so an audit can open exactly what the agent read (`GET /api/sources/{id}/snapshot`, admins only).
 - **Converted sections** are kept beside the snapshot (`snapshots/<sha256>.sections.json`) and never replaced either. A resumed run and `read_source` use them instead of converting again, and a section number keeps meaning the same text even if the converter changes later.
-- `GET /api/data/{table_id}/rows/{row_id}/provenance?column=…` returns the run (its ID, task, number and time), the source, and the section with its pages. It is open to anyone who can see the table, so every user sees the source, where in it the value was, and the run (spec 10). Admins also get a link to the run's page, because `/runs` is admin-only, and any revision of the value that is waiting for approval, with a link to it.
+- **Renamed columns.** The journal holds the names columns had at the time, so the service works out what a column was called when each update was made, from the renames since then and the rollbacks that undid them.
+- `GET /api/data/{table_id}/rows/{row_id}/provenance?column_id=…` returns the run (its ID, task, number and time), the source, and the section with its pages. It is open to anyone who can see the table, so every user sees the source, where in it the value was, and the run (spec 10). Admins also get a link to the run's page, because `/runs` is admin-only, and any revision of the value that is waiting for approval, with a link to it.
 
 ---
 
@@ -1122,6 +1138,8 @@ sequenceDiagram
 - Model tokens are only published, so the log doesn't store every token. The complete message is stored once the model finishes it.
 - The service subscribes *before* it reads the backlog and drops duplicate `seq` values, so a viewer never misses an event. SSE responses send `Cache-Control: no-cache, no-transform` and a heartbeat comment every 15 s.
 - Streams don't hold database connections. The backlog is read in a short session that is closed before streaming starts, and each service process keeps one shared Redis pub/sub connection that fans events out to its viewers in memory. A viewer costs a socket, not a pooled database connection or a Redis connection.
+- The service reads the log again at every heartbeat, and when a live event's number shows that one was missed. That is how a viewer hears of a run cancelled before it started, for which no event is written, and of anything published while Redis was away. It also lets a viewer go once they may no longer see runs.
+- When the run has finished, the last event is named `end` and holds its status, so the browser closes the stream instead of opening it again. A rollback of a finished run is followed by asking for it (`GET /rollbacks/{id}`). A viewer 1,000 messages behind is disconnected, and catches up from the log.
 - **Summary** (`runs.summary`, spec 11), built from `operations` and the journal: tables and columns created, changed or removed; rows inserted, updated or deleted; duplicates skipped; revisions applied, rejected or timed out; and every operation that was rejected or timed out.
 
 ### 5.10 Rollback
@@ -1199,13 +1217,17 @@ Runs that are running or awaiting approval can't be rolled back; completed, fail
 ### 6.1 Authentication and roles (spec 1, 2)
 
 - Passwords are hashed with bcrypt. Logging in sets a `fumbo_session` cookie holding a JWT (`sub` = user ID, `ver` = the user's `session_version`, 12-hour expiry): `HttpOnly`, `Secure` (outside development), `SameSite=Lax`.
-- Every request loads the user from the database, so a role change or deactivation takes effect on the user's next action (spec 2). A token whose `ver` doesn't match `session_version` is rejected. Logging out, changing a password, a role change and deactivation all increment it, so they revoke every token already issued.
+- Every request loads the user from the database, so a role change or deactivation takes effect on the user's next action (spec 2). A token whose `ver` doesn't match `session_version` is rejected. Logging out, changing or resetting a password, and deactivation all increment it, so they revoke every token already issued. A role change doesn't need to: the role is read afresh on every request, so an explorer made admin carries on without signing in again.
 - Requests that change things must carry an `Origin` header matching the site's own origin, which protects against CSRF. A request with no `Origin` header is rejected too.
 - Sign-up returns 403 when self sign-up is off. Users who sign up get the explorer role (assumption 2). The public `GET /auth/config` tells the sign-up page whether self sign-up is on.
 - When the superuser adds a user or resets a password, the service generates a temporary password (20 random characters from `secrets`), stores only its hash, and returns it once for the superuser to pass on. It is never shown again. `must_change_password` is set, and a reset also increments `session_version`, so the user is logged out everywhere (spec 2). Until they change it (`POST /auth/password`), every other request returns 403 with a code that makes the web show `/change-password`.
 - `PATCH /users/{id}` accepts only the `admin` and `explorer` roles, can't change the superuser, and can't deactivate the caller. `POST /users/{id}/password-reset` doesn't apply to the superuser, who changes their own password with `POST /auth/password`.
 - `cli.py bootstrap` creates the superuser from `SUPERUSER_EMAIL` and `SUPERUSER_PASSWORD` if none exists (assumption 1). It runs in the migrate step.
-- Failed logins are rate-limited per email and IP address (a Redis counter).
+- A password has at least 12 characters and at most 72 bytes, which is all bcrypt can use.
+- After 5 attempts in 15 minutes for one email and IP address, signing in answers 429 until the window passes. A Redis counter goes up before the password is checked, so parallel guesses can't slip through, and is cleared by a successful sign-in. Guessing the current password on `POST /auth/password` is limited in the same way. Attempts aren't limited per address alone, and neither is self sign-up.
+- Signing in and up hold no database connection while bcrypt works, and at most 4 passwords are hashed at once in each process.
+- The address is the one uvicorn sees. Behind a proxy, set `FORWARDED_ALLOW_IPS` to the proxy's address, or everyone shares one.
+- A request body may hold at most 1 MB, because it is read before the caller is known. Uploads have their own limit.
 
 ### 6.2 API
 
@@ -1220,22 +1242,34 @@ All routes are under `/api`. OpenAPI docs are at `/api/docs`.
 | Search | `GET /search?q=`: data tables (by title, name and description) and dashboards; for admins also tasks, and runs by task and number ("bulletin 148") | everyone, filtered by access |
 | Files | `POST /files` (upload), `GET /files?status=unhandled`, `PATCH /files/{id}` (ignore) | admin |
 | Tasks | `GET, POST /tasks`, `GET, PATCH, DELETE /tasks/{id}` | admin |
-| Runs | `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/events`, `GET /runs/{id}/stream` (SSE), `POST /runs/{id}/cancel`, `POST /runs/{id}/rerun`, `GET /sources/{id}/snapshot` | admin |
+| Runs | `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/events`, `GET /runs/{id}/rows` (the latest rows it stored), `GET /runs/{id}/stream` (SSE), `POST /runs/{id}/cancel`, `POST /runs/{id}/rerun`, `GET /sources/{id}/snapshot` | admin |
 | Rollbacks | `POST /runs/{id}/rollbacks`, `GET /rollbacks/{id}`, `POST /rollbacks/{id}/confirm`, `POST /rollbacks/{id}/cancel` | admin |
 | Approvals | `GET /approvals`, `GET /approvals/{id}`, `POST /approvals/{id}/decisions` | admin |
-| Catalogue | `GET /catalogue?q=`, `GET /catalogue/{table_id}` (with related tables), `GET /catalogue/{table_id}/view`, `PATCH /catalogue/{table_id}` (visibility: admin) | everyone, filtered by access |
-| Data | `GET /data/{table_id}/rows?after=&limit=`, `POST /data/query`, `GET /data/{table_id}/rows/{row_id}/provenance` | everyone, filtered by access |
+| Catalogue | `GET /catalogue?q=&task_id=`, `GET /catalogue/{table_id}` (with related tables), `GET /catalogue/{table_id}/view` (the user's own view of it), `PATCH /catalogue/{table_id}` (visibility: admin) | everyone, filtered by access |
+| Data | `GET /data/{table_id}/rows?after=&limit=`, `POST /data/query`, `GET /data/{table_id}/rows/{row_id}/provenance?column_id=` | everyone, filtered by access |
 | Access | `GET /access` (explorers and their grants), `GET, PUT /access/{user_id}` (table IDs) | admin |
-| Dashboards | `GET, POST /dashboards`, `GET, PATCH, DELETE /dashboards/{id}`, `POST, PATCH, DELETE /dashboards/{id}/widgets[/{wid}]`, `POST /dashboards/{id}/publish` (admin) | everyone, by ownership |
-| Assistant | `GET, POST /conversations`, `GET /conversations/{id}`, `POST /conversations/{id}/messages` (SSE), `POST /messages/{id}/parts/{n}/pin` | everyone, by ownership |
+| Dashboards | `GET, POST /dashboards`, `GET, PATCH, DELETE /dashboards/{id}`, `POST, PATCH, DELETE /dashboards/{id}/widgets[/{wid}]`, `GET /dashboards/{id}/widgets/{wid}/data?time_range=`, `POST /dashboards/{id}/publish` and `/unpublish` (admin) | everyone, by ownership |
+| Assistant | `GET, POST /conversations`, `GET /conversations/{id}`, `POST /conversations/{id}/messages` (SSE), `GET /messages/{id}/parts/{n}/data`, `POST /messages/{id}/parts/{n}/pin` | everyone, by ownership |
 | Notifications | `GET /notifications`, `GET /notifications/unread-count`, `POST /notifications/{id}/read` | admin |
 | Health | `GET /health` (liveness), `GET /ready` (database and Redis) | anyone |
+
+**Files.** An upload is the request's body, with its name in `?name=`, so it is streamed to disk only after the caller has been checked. It goes to `uploads/<uuid>/<name>`, may hold at most 200 MB (the agent's own limit for a source), and leaves nothing behind if it fails. No database connection is held meanwhile. Every path and name goes through `utils/files.py`.
+
+**Tasks.** The API and the database check the same rules (§4.2). The service works out `next_run_at` when a task is saved, and again when its schedule, time zone or pause changes. A schedule has five plain cron fields. A field that belongs to another source or trigger is refused; when a task's source changes, what belonged to the old one is dropped.
+
+**Runs.** `GET /runs` filters by `task_id` and any number of `status` values, and pages with `before`. `GET /runs/{id}` also holds `titles`, the readable names of tables and columns by stored name, because the log holds what the agent wrote. A run's snapshot is always a download, never shown in the browser: a page's scripts would run on Fumbo's own address. Only a finished run can be re-run, and not after its task was deleted. Changing a task to one-off starts it, as saving a new one does.
+
+**Approvals.** `GET /approvals` returns every approval that waits, soonest to run out first, then closed ones in pages. Previews reach the web by readable name only: no stored names and no DDL. Once `expires_at` has passed, a decision is refused even if `approvals.expire` hasn't run yet. Feedback is a rejection with a message. Deciding locks the approval before its operations, as the timeout and cancelling do.
+
+**Rollbacks.** A run has one open rollback at a time. `GET /rollbacks/{id}` returns the plan with its digest, and confirming sends the digest back: if the plan changed since the admin saw it, the answer is 409. `GET /runs/{id}` holds the approval the run waits for, its latest rollback and `is_partly_rolled_back`.
+
+**Tables.** A table is "filled by" the tasks whose runs wrote rows to it, leaving out runs that were rolled back. Rows are counted exactly up to 50,000; past that the catalogue shows PostgreSQL's own estimate and says so. Numbers with decimals are sent as text, so none are lost. A query that meets a table the agent is changing at that moment answers 409 with `table_changed`. `PUT /access/{user_id}` replaces what an explorer was given, but leaves a grant to a removed table alone, so that rolling the removal back also brings back who could see it.
 
 **Ownership.** Personal dashboards and conversations belong to their owner: any other user, admins included, gets 404. Shared dashboards are readable by everyone (filtered by access), and only admins can edit, unpublish or delete them. Widget and pin endpoints check the parent dashboard or conversation the same way. Tables are addressed by ID rather than name, so a rename never breaks a link.
 
 ### 6.3 Data access control (spec 12)
 
-One function, `allowed_tables(user)`, decides what a user can see. Admins and the superuser see every table that hasn't been removed. Explorers see tables whose `visibility` is `all`, plus the tables granted to them. A new table's visibility comes from `system_settings.new_table_visibility` when it is created.
+One function, `allowed_tables` (`crud/access.py`), decides what a user can see, and every route that returns extracted data takes its answer as a dependency (`api/allowed.py`). Admins and the superuser see every table that hasn't been removed. Explorers see tables whose `visibility` is `all`, plus the tables granted to them. A new table's visibility comes from `system_settings.new_table_visibility` when it is created.
 
 `visibility = all` means every explorer. There are no per-explorer exceptions: to hide a table from some explorers, an admin sets it to `granted` and grants it to the others.
 
@@ -1255,35 +1289,48 @@ Enforcement happens in the service. The web hides what a user can't use, but onl
 **The SQL check.** Every SQL statement a model writes passes the same check before it runs: the assistant's `run_query`, SQL parts shown again later, and the agent's `query_data`. sqlglot parses it as PostgreSQL, and it is rejected unless:
 - it is exactly one `SELECT` (CTEs allowed), with no `INTO` and no locking clause;
 - every table it reads, apart from its own CTEs, is a live table in the `data` schema that the user may see (`allowed_tables(user)`; for the agent, every live table). Any other schema, including `pg_catalog`, `information_schema`, `management`, `data_archive` and `langgraph`, is rejected;
-- every function it calls is on an allow-list of aggregates, window functions, and date, number and text functions. Anything else is rejected, which rules out functions that run SQL passed as text, dump tables, read files or change settings.
+- every function it calls is on an allow-list of aggregates, window functions, and date, number and text functions. Anything else is rejected, which rules out functions that run SQL passed as text, dump tables, read files or change settings;
+- every other piece of syntax in it is on an allow-list too, casts go only to ordinary types (not `regclass` or `oid`, which reveal the names of hidden tables), and names written without quotes are plain words.
+
+The last rule is what makes it safe to run regenerated SQL. sqlglot writes some syntax back differently from how it read it: `OPERATOR("…")` and `AS E'…'` lose their quotes, so the text inside would become SQL that nothing had checked.
+
+PostgreSQL also stops a query once its result passes 5 MB (`limit_size`), because a single value can be up to 1 GB.
 
 What runs is the SQL regenerated from the parsed tree, with every table written as `data.<table>`. The database backs the check up: the reader role can only read, has an empty `search_path`, and can't call the dangerous functions or read `pg_stats` (§4.1).
 
 ### 6.4 Dashboards and queries (spec 13)
 
-- **Widget spec.** A JSON object shared by the service (Pydantic, `schema/widgets.py`) and the web (zod, `lib/types/widgets.ts`). Pinned assistant answers use the same shape. The example shows names for readability. Stored specs hold table and column IDs in their place, and the service resolves them to the current names each time a widget is loaded or run. So when the agent renames a table or column, every dashboard keeps working, with nothing rewritten. Charts and tables label columns with their titles, never their stored names.
+- **Widget spec.** A JSON object shared by the service (Pydantic, `schema/widgets.py`) and the web (zod, `lib/types/widgets.ts`). Pinned assistant answers use the same shape. It holds table and column IDs, and each query uses their current names. So when the agent renames a table or column, every dashboard keeps working, with nothing rewritten. Results label columns with their titles, never their stored names.
 
   ```json
   {
     "kind": "chart",
-    "title": "91-day Treasury bill rate",
     "chart": "line",
     "query": {
-      "table": "treasury_bill_rates",
-      "select": [{ "column": "auction_date" }, { "column": "rate", "agg": "avg" }],
-      "filters": [{ "column": "tenor_days", "op": "=", "value": 91 }],
-      "group_by": ["auction_date"],
-      "order_by": [{ "column": "auction_date" }],
+      "table_id": "0198c5a0-…",
+      "select": [
+        { "column_id": "0198c5a1-…", "bucket": "week" },
+        { "column_id": "0198c5a2-…", "agg": "avg" }
+      ],
+      "filters": [{ "column_id": "0198c5a3-…", "op": "=", "value": 91 }],
+      "order_by": [{ "position": 0 }],
       "limit": 500
     },
-    "encoding": { "x": "auction_date", "y": "rate" }
+    "x": 0,
+    "y": [1]
   }
   ```
 
-- `POST /data/query` checks the query against the schema description and access, compiles it with SQLAlchemy Core (allowed aggregates: count, sum, avg, min, max, plus time bucketing), and runs it on the reader engine with a 10 s statement timeout and a point limit. Charts always get aggregated data, never every row.
+  The kinds are `chart` (line, area, bar, scatter or heatmap), `stat`, `table`, `raw_rows` and `text`. Axes and ordering name a selected column by its position. When a selected column is a figure, rows are grouped by the others. `service/tests/fixtures/widget_specs.json` holds specs that both sides must accept or refuse.
+
+- `POST /data/query` checks the query against the schema description and access, compiles it with SQLAlchemy Core (allowed aggregates: count, sum, avg, min, max, plus time bucketing), and runs it on the reader engine with a 10 s statement timeout and a limit of 2,000 points. Times are grouped by East Africa Time. Charts always get aggregated data, never every row.
+- **SQL.** A question about several tables takes SQL, so the `query` of a chart or table can also be `{"sql", "table_ids", "titles"}` (§6.5). It says itself which dates it covers, so the dashboard's time range doesn't apply to it.
 - Raw rows are paged by keyset on `_row_id`, at most 200 per page.
-- **Starting layout.** The first time a user opens `/visualize/[tableId]`, the service uses `data_tables.suggested_layout`. If there isn't one, or the table's structure has changed since `suggested_layout_at`, it generates one. The LLM gets the table's and related tables' descriptions, column types and row counts, plus a few sample rows from the table itself only, so a widget can't carry values from a related table the viewer can't see. It returns widget specs, which are validated. If that fails, simple rules pick the charts instead: a date and a number make a line chart, a category and a number a bar chart, two numbers a scatter plot, the latest value a stat, and there is always a raw-rows table. The layout is filtered to the user's allowed tables and saved as their personal dashboard for that table, which they can then rearrange.
+- **Starting layout.** The first time a user opens `/visualize/[tableId]`, the service uses `data_tables.suggested_layout`. If there isn't one, or the table's structure has changed since `suggested_layout_at`, it generates one. The LLM gets the table's and related tables' descriptions, column types and row counts, plus a few sample rows from the table itself only, so a widget can't carry values from a related table the viewer can't see. It has 45 s to return widgets, by name. Those that can't be drawn are left out. If none is left, simple rules pick the charts instead, for that user only: a date and a number make a line chart, a category and a number a bar chart, two numbers a scatter plot, the latest value a stat, and there is always a raw-rows table. The layout is filtered to the user's allowed tables, which also leaves out a chart whose title names a hidden one, and saved as their personal dashboard for that table, which they can then rearrange. Viewers who open the same table at once wait for one answer (a Redis lock), and no database connection is held meanwhile.
 - Layout edits are saved as they happen (debounced), so they are still there at the next login. Admins publish shared dashboards, which everyone sees, filtered by access.
+- **Sharing.** `publish` turns an admin's own dashboard into a shared one, and `unpublish` makes it its author's again. A shared dashboard is never anyone's view of a table, or where pinned answers go. Unsharing or deleting the dashboard that leads Home empties that setting. `PATCH /dashboards/{id}` takes new places for any number of widgets, so a drag is one request.
+- **Time range.** Each dashboard keeps one (all time, or 1 month to 2 years back from today). It applies to every widget whose table has a date: the date the widget shows, or else the table's first. A reader can look at another range without changing the dashboard (`?time_range=`).
+- **Home and search.** `GET /home` returns the chosen dashboard, the six tables that changed last and the reader's dashboards, and adds an `admin` part for admins. Explorers' answers don't have that part at all, and their search results have no `tasks` or `runs`.
 
 ### 6.5 AI assistant (spec 14)
 
@@ -1311,9 +1358,13 @@ sequenceDiagram
 ```
 
 - Built with `create_agent`, using the tools `list_tables`, `describe_table` and `run_query`, and a `response_format` that makes the final answer a list of typed parts. The model is `ASSISTANT_MODEL`.
+- **What an answer is made of.** `text`, `chart`, `table`, `ui` (below), `notice` (what Fumbo says about its own answer), `follow_ups` and `trace` ("Looked in Treasury bill auctions", "Read 27 rows"). The model's own format is looser than this, so one bad part becomes a notice and doesn't cost the rest. Every chart and table is run once before it's saved, which shows that it can be drawn.
+- **The stream.** JSON events with a `type`: `token` (more words), `trace` (a line of it), then each finished `part`, which replace the words. The last event is called `end` and has the answer's `message_id`. A comment every 15 s keeps the connection open. An answer nobody waits for any more is given up, and the question stays without one.
 - **It can't change data or reach other tables**: it connects as `fumbo_reader` in a read-only transaction, and the SQL check (§6.3) rejects anything but a single `SELECT` on allowed tables using allowed functions. The check runs again every time a pinned part is shown, using the viewer's own access.
-- Chart and table parts carry a query, either structured or checked SQL, rather than baked-in numbers. That way pinning is just copying the part into a widget, and the data always reflects the viewer's access. SQL parts are stored with the IDs of every table and column they use, and sqlglot rewrites the identifiers to the current names before the check, so pinned answers also survive renames.
-- **Limits.** Each user can ask at most 20 questions per 10 minutes (a Redis counter). An answer may make at most 10 tool calls within a fixed token budget, each query returns at most 1,000 rows to the model, and each tool call uses its own short database session.
+- Chart and table parts carry a query, either structured or checked SQL, rather than baked-in numbers. That way pinning is just copying the part into a widget, and the data always reflects the viewer's access. The assistant's are always SQL. They are stored with the IDs of every table and column they use, and sqlglot rewrites the identifiers to the current names before the check, so pinned answers also survive renames. To do that, every column has to be traced to its table. So `utils/sql_queries.py` allows only the columns in the schema description: never the system columns, whole rows, `NATURAL` joins or renamed table columns. It also refuses queries that would grow without end when they are written out.
+- **What stays hidden.** `message_tables` records which tables each part draws on. For a chart or table, those are the ones its SQL reads. Words and figures count as drawing on everything the answer read, and on everything drawn on by the earlier answers it was reminded of. A part is left out as soon as its reader loses one of those tables, on screen and in what the model is reminded of.
+- **Days** in the assistant's SQL start when they do in East Africa Time. A column of times that are all midnight is shown as dates, because PostgreSQL gives weeks and months that way.
+- **Limits.** Each user can ask at most 20 questions per 10 minutes (a Redis counter). An answer may make at most 10 tool calls within 300,000 tokens and three minutes, and past that it ends with a plain notice. The model is reminded of the last 10 messages, each query returns at most 1,000 rows to the model, and each tool call uses its own short database session.
 - **Untrusted text.** Table descriptions and query results come from extracted sources, so they reach the model marked as data. Answers are rendered so they can't send data anywhere: react-markdown with raw HTML off, no images, and links shown as plain text. The Content-Security-Policy backs this up (§7.3).
 - `ui` parts name a component from a fixed set (`MetricCard`, `Comparison`, `Timeline`, `KeyValueList`, `Callout`, plus `Chart` and `DataTable`) with props that are validated. A part that fails validation is replaced with a short text notice.
 
@@ -1377,83 +1428,7 @@ The agent creates notifications for each active admin, including the superuser, 
 | `web` | `web` (dev target) | 3000 | `next dev` |
 | `flower` | `agent`, profile `tools` | 5555 | Celery monitoring, when wanted |
 
-```yaml
-name: fumbo
-
-x-agent: &agent
-  build: { context: ./agent, target: dev }
-  env_file: .env
-  volumes:
-    - ./agent:/app
-    - ./.data/files:/srv/fumbo/files
-  depends_on:
-    migrate: { condition: service_completed_successfully }
-    redis: { condition: service_healthy }
-
-services:
-  db:
-    image: postgres:18
-    environment: { POSTGRES_DB: fumbo, POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres }
-    ports: ["5432:5432"]
-    volumes:
-      - pg-data:/var/lib/postgresql          # PostgreSQL 18 images keep data under this directory
-      - ./deploy/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
-    healthcheck: { test: pg_isready -U postgres -d fumbo, interval: 5s, retries: 10 }
-
-  redis:
-    image: redis:7-alpine
-    ports: ["6379:6379"]
-    healthcheck: { test: redis-cli ping, interval: 5s, retries: 10 }
-
-  mailpit:
-    image: axllent/mailpit
-    ports: ["8025:8025"]
-
-  migrate:
-    build: { context: ./service, target: dev }
-    command: sh -c "uv run alembic upgrade head && uv run python cli.py bootstrap"
-    env_file: .env
-    volumes: ["./service:/app"]
-    depends_on: { db: { condition: service_healthy } }
-
-  service:
-    build: { context: ./service, target: dev }
-    command: uv run uvicorn main:app --host 0.0.0.0 --port 8000 --reload
-    env_file: .env
-    ports: ["8000:8000"]
-    volumes: ["./service:/app", "./.data/files:/srv/fumbo/files"]
-    depends_on:
-      migrate: { condition: service_completed_successfully }
-      redis: { condition: service_healthy }
-
-  worker:
-    <<: *agent
-    command: uv run watchfiles --filter python "celery -A main worker -Q runs,default --loglevel=info" .
-
-  beat:                                       # talks only to Redis: no files volume, no database
-    build: { context: ./agent, target: dev }
-    command: uv run celery -A main beat --schedule /tmp/celerybeat-schedule --loglevel=info
-    env_file: .env
-    volumes: ["./agent:/app"]
-    depends_on: { redis: { condition: service_healthy } }
-
-  web:
-    build: { context: ./web, target: dev }
-    command: npm run dev
-    environment: { SERVICE_URL: "http://service:8000" }
-    ports: ["3000:3000"]
-    volumes: ["./web:/app", "/app/node_modules", "/app/.next"]
-    depends_on: [service]
-
-  flower:
-    <<: *agent
-    profiles: [tools]
-    command: uv run celery -A main flower --port=5555
-    ports: ["5555:5555"]
-
-volumes:
-  pg-data:
-```
+[`compose.yaml`](../compose.yaml) is the definition. `.env` holds the addresses for running an application on the host, and Compose replaces them with its own. `web` joins when it exists, and `flower` when it's wanted.
 
 **Images.** Each application has one multi-stage `Dockerfile` with `dev` and `prod` targets.
 - Python images start from `python:3.13-slim` with uv and run `uv sync --frozen` into `/opt/venv` (`UV_PROJECT_ENVIRONMENT`), so bind-mounting the code over `/app` doesn't hide the virtual environment. psycopg 3's binary wheels need no compiler. The `prod` target copies the code in and runs as a non-root user without reload.
@@ -1636,9 +1611,9 @@ GitHub Actions (`.github/workflows/ci.yml`) runs on every pull request. These ar
 
 | Job | Steps |
 |---|---|
-| `service` | `ruff check`, `ruff format --check`, `mypy`, `pytest --cov` (with a PostgreSQL service container), `alembic check` (no migration missing) |
-| `agent` | `ruff check`, `ruff format --check`, `mypy`, `pytest --cov` (with a PostgreSQL service container, after applying the service's migrations, because the agent reflects the management tables) |
-| `security` | `pip-audit` for both Python applications, `npm audit --omit=dev --audit-level=high`, and GitHub's dependency review on the PR |
+| `service` | `ruff check`, `ruff format --check`, `mypy`, `pytest --cov` (which starts its own PostgreSQL 18), including `alembic check` (no migration missing) |
+| `agent` | `ruff check`, `ruff format --check`, `mypy`, `pytest --cov` (which starts its own PostgreSQL 18 and applies the service's migrations, because the agent reflects the management tables) |
+| `security` | `pip-audit` for both Python applications, and `npm audit --omit=dev --audit-level=high` once the web exists. GitHub's dependency review needs Advanced Security on a private repository, so it isn't used |
 | `docs` | Renders every Mermaid block in `docs/` with mermaid-cli, so a broken diagram fails the build |
 | `web` | `npm ci`, `eslint`, `tsc --noEmit`, `vitest run`, `next build` |
 | `e2e` | Build the `prod` images, `docker compose up` with fake models, `npx playwright install --with-deps`, `playwright test` |

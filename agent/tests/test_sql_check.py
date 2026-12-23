@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from utils import SqlCheckError, check_sql
+from sql_guard import SqlCheckError, check_sql
 
 CASES: dict[str, Any] = json.loads(
     (Path(__file__).parent / "fixtures" / "sql_check_cases.json").read_text()

@@ -17,7 +17,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Context, Decimal, InvalidOperation
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal
 from uuid import UUID
 
 import psycopg
@@ -61,7 +61,7 @@ from crud.schema_description import SYSTEM_COLUMNS, load_schema
 from runtime import Work
 from schema.description import ColumnSchema, TableSchema
 from schema.operations import sql_type_family
-from utils import SqlCheckError, check_sql
+from sql_guard import SqlCheckError, check_sql, is_too_big, limit_size
 
 MAX_TARGET_ROWS = 10_000  # an update or delete bigger than this must be narrowed
 PREVIEW_SAMPLE_ROWS = 20
@@ -137,13 +137,6 @@ class RowsPreview:
     """Each matching row's `_row_id` and a hash of its values when the preview was made."""
     sample: list[dict[str, Any]]
     """Up to 20 rows: `row_id`, `before` and, for updates, `after`."""
-
-
-class Provenance(NamedTuple):
-    """Where a value came from: the run that wrote it and the section of its source."""
-
-    run_id: UUID
-    source_section: int | None
 
 
 # --- Values: types and JSON ----------------------------------------------------------------
@@ -578,7 +571,8 @@ def query_data(work: Work, reader: Engine, query: str, *, limit: int) -> RowsRes
         The column names and up to `limit` rows, and whether there were more.
 
     Raises:
-        RowError: If the SQL fails the check, or PostgreSQL refuses or times out on it.
+        RowError: If the SQL fails the check, PostgreSQL refuses or times out on it, or its
+            result is too big.
     """
     allowed = set(load_schema(work.connection, work.tables))
     try:
@@ -594,11 +588,13 @@ def query_data(work: Work, reader: Engine, query: str, *, limit: int) -> RowsRes
             )
             # A cursor on the server, so only the rows that are returned leave it.
             with driver.cursor(name="query") as cursor:
-                cursor.execute(checked.sql)
-                names = [d.name for d in cursor.description or []]
-                fetched = cursor.fetchmany(limit + 1)
+                cursor.execute(limit_size(checked.sql))
+                names = [d.name for d in (cursor.description or [])[:-1]]
+                fetched = [row[:-1] for row in cursor.fetchmany(limit + 1)]
         except psycopg.Error as e:
             detail = e.diag.message_primary or str(e)
+            if is_too_big(detail):
+                raise RowError("The result is too big. Ask for less at a time.") from e
             raise RowError(f"PostgreSQL refused the query: {detail}") from e
         finally:
             driver.rollback()
@@ -886,42 +882,3 @@ def _journal(
             for before, after, row_id in changes
         ],
     )
-
-
-# --- Provenance ----------------------------------------------------------------------------
-
-
-def value_provenance(work: Work, table: str, row_id: int, column: str) -> Provenance:
-    """Return the run and source section a stored value came from (architecture §4.5).
-
-    The latest update of that row and column that no rollback reverted names the
-    run; otherwise the run that inserted the row does.
-
-    Raises:
-        RowError: If the table or row doesn't exist.
-    """
-    schema_table = _live_table(work, table)
-    changes = work.tables.row_changes
-    latest = work.connection.execute(
-        select(changes.c.run_id, changes.c.source_section)
-        .where(
-            changes.c.table_id == schema_table.id,
-            changes.c.row_id == row_id,
-            changes.c.kind == "update",
-            changes.c.after.has_key(column),
-            changes.c.reverted_by.is_(None),
-        )
-        .order_by(changes.c.id.desc())
-        .limit(1)
-    ).first()
-    if latest is not None:
-        return Provenance(latest.run_id, latest.source_section)
-    target = _sa_table(schema_table)
-    row = work.connection.execute(
-        select(target.c["_run_id"], target.c["_source_section"]).where(
-            target.c["_row_id"] == row_id
-        )
-    ).first()
-    if row is None:
-        raise RowError(f"The table {table} has no row {row_id}.")
-    return Provenance(row[0], row[1])
