@@ -20,7 +20,12 @@ _UNSTORABLE_RE = re.compile("[\0\ud800-\udfff]")
 _LINE_BREAK_RE = re.compile(r"[\r\n]")
 
 
-def _check_storable(text: str) -> str:
+def check_storable(text: str) -> str:
+    """Return text that PostgreSQL can store.
+
+    Raises:
+        ValueError: If it has a zero byte or half a character.
+    """
     if _UNSTORABLE_RE.search(text):
         raise ValueError("Use only characters you can type.")
     return text
@@ -36,7 +41,7 @@ def check_line(text: str) -> str:
         raise ValueError("Fill this in.")
     if _LINE_BREAK_RE.search(text):
         raise ValueError("Keep this on one line.")
-    return _check_storable(text)
+    return check_storable(text)
 
 
 type Line = Annotated[
@@ -49,7 +54,7 @@ type Line = Annotated[
 type Prose = Annotated[
     str,
     StringConstraints(strip_whitespace=True, max_length=MAX_PROSE_CHARS),
-    AfterValidator(_check_storable),
+    AfterValidator(check_storable),
 ]
 """Any text PostgreSQL can store. It may be empty."""
 

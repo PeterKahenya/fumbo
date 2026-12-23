@@ -1287,26 +1287,30 @@ What runs is the SQL regenerated from the parsed tree, with every table written 
 
 ### 6.4 Dashboards and queries (spec 13)
 
-- **Widget spec.** A JSON object shared by the service (Pydantic, `schema/widgets.py`) and the web (zod, `lib/types/widgets.ts`). Pinned assistant answers use the same shape. The example shows names for readability. Stored specs hold table and column IDs in their place, and the service resolves them to the current names each time a widget is loaded or run. So when the agent renames a table or column, every dashboard keeps working, with nothing rewritten. Charts and tables label columns with their titles, never their stored names.
+- **Widget spec.** A JSON object shared by the service (Pydantic, `schema/widgets.py`) and the web (zod, `lib/types/widgets.ts`). Pinned assistant answers use the same shape. It holds table and column IDs, and each query uses their current names. So when the agent renames a table or column, every dashboard keeps working, with nothing rewritten. Results label columns with their titles, never their stored names.
 
   ```json
   {
     "kind": "chart",
-    "title": "91-day Treasury bill rate",
     "chart": "line",
     "query": {
-      "table": "treasury_bill_rates",
-      "select": [{ "column": "auction_date" }, { "column": "rate", "agg": "avg" }],
-      "filters": [{ "column": "tenor_days", "op": "=", "value": 91 }],
-      "group_by": ["auction_date"],
-      "order_by": [{ "column": "auction_date" }],
+      "table_id": "0198c5a0-…",
+      "select": [
+        { "column_id": "0198c5a1-…", "bucket": "week" },
+        { "column_id": "0198c5a2-…", "agg": "avg" }
+      ],
+      "filters": [{ "column_id": "0198c5a3-…", "op": "=", "value": 91 }],
+      "order_by": [{ "position": 0 }],
       "limit": 500
     },
-    "encoding": { "x": "auction_date", "y": "rate" }
+    "x": 0,
+    "y": [1]
   }
   ```
 
-- `POST /data/query` checks the query against the schema description and access, compiles it with SQLAlchemy Core (allowed aggregates: count, sum, avg, min, max, plus time bucketing), and runs it on the reader engine with a 10 s statement timeout and a point limit. Charts always get aggregated data, never every row.
+  The kinds are `chart` (line, area, bar, scatter or heatmap), `stat`, `table`, `raw_rows` and `text`. Axes and ordering name a selected column by its position. When a selected column is a figure, rows are grouped by the others. `service/tests/fixtures/widget_specs.json` holds specs that both sides must accept or refuse.
+
+- `POST /data/query` checks the query against the schema description and access, compiles it with SQLAlchemy Core (allowed aggregates: count, sum, avg, min, max, plus time bucketing), and runs it on the reader engine with a 10 s statement timeout and a limit of 2,000 points. Times are grouped by East Africa Time. Charts always get aggregated data, never every row.
 - Raw rows are paged by keyset on `_row_id`, at most 200 per page.
 - **Starting layout.** The first time a user opens `/visualize/[tableId]`, the service uses `data_tables.suggested_layout`. If there isn't one, or the table's structure has changed since `suggested_layout_at`, it generates one. The LLM gets the table's and related tables' descriptions, column types and row counts, plus a few sample rows from the table itself only, so a widget can't carry values from a related table the viewer can't see. It returns widget specs, which are validated. If that fails, simple rules pick the charts instead: a date and a number make a line chart, a category and a number a bar chart, two numbers a scatter plot, the latest value a stat, and there is always a raw-rows table. The layout is filtered to the user's allowed tables and saved as their personal dashboard for that table, which they can then rearrange.
 - Layout edits are saved as they happen (debounced), so they are still there at the next login. Admins publish shared dashboards, which everyone sees, filtered by access.

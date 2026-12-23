@@ -6,7 +6,7 @@
 UV := uv run --locked
 
 # What keeps people out of what isn't theirs.
-SAFETY_MODULES := dependencies.py,security.py,utils/attempts.py,utils/files.py,crud/users.py
+SAFETY_MODULES := dependencies.py,security.py,utils/attempts.py,utils/files.py,crud/users.py,crud/access.py,utils/query_builder.py,utils/reader.py
 
 .PHONY: help install lock-check format format-check lint typecheck test check
 

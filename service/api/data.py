@@ -3,14 +3,16 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, Path
+from fastapi import Query as QueryParam
 
 from api.allowed import Allowed
-from crud.data import read_rows, read_run_rows
+from crud.data import answer_query, read_rows, read_run_rows
 from crud.provenance import read_provenance
 from crud.runs import get_status
 from dependencies import CurrentUser, RuntimeDep, WorkDep, require_role
 from schema.data import ProvenanceOut, RowPage, RunRows
+from schema.widgets import Query, QueryResult
 
 MAX_ROWS = 200
 MAX_LATEST_ROWS = 50
@@ -19,14 +21,22 @@ MAX_ROW_ID = 2**63 - 1
 router = APIRouter(tags=["Data"])
 
 
+@router.post("/data/query")
+async def query_data(
+    query: Query, allowed: Allowed, work: WorkDep, runtime: RuntimeDep
+) -> QueryResult:
+    """Return figures from one table, for a chart that isn't saved yet."""
+    return await answer_query(work.session, runtime, allowed, query)
+
+
 @router.get("/data/{table_id}/rows")
 async def read_table_rows(
     table_id: UUID,
     allowed: Allowed,
     work: WorkDep,
     runtime: RuntimeDep,
-    after: Annotated[int, Query(ge=0, le=MAX_ROW_ID)] = 0,
-    limit: Annotated[int, Query(ge=1, le=MAX_ROWS)] = 50,
+    after: Annotated[int, QueryParam(ge=0, le=MAX_ROW_ID)] = 0,
+    limit: Annotated[int, QueryParam(ge=1, le=MAX_ROWS)] = 50,
 ) -> RowPage:
     """Return part of a table, in the order it was stored."""
     return await read_rows(work.session, runtime, allowed, table_id, after=after, limit=limit)
@@ -52,7 +62,7 @@ async def read_rows_of_run(
     allowed: Allowed,
     work: WorkDep,
     runtime: RuntimeDep,
-    limit: Annotated[int, Query(ge=1, le=MAX_LATEST_ROWS)] = 10,
+    limit: Annotated[int, QueryParam(ge=1, le=MAX_LATEST_ROWS)] = 10,
 ) -> RunRows:
     """Return the latest rows a run stored, the table it wrote to last first."""
     await get_status(work.session, run_id)

@@ -60,6 +60,7 @@ ACCESS = {
     "GET /api/catalogue": SIGNED_IN,
     "GET /api/catalogue/{table_id}": SIGNED_IN,
     "PATCH /api/catalogue/{table_id}": ADMINS,
+    "POST /api/data/query": SIGNED_IN,
     "GET /api/data/{table_id}/rows": SIGNED_IN,
     "GET /api/data/{table_id}/rows/{row_id}/provenance": SIGNED_IN,
     "GET /api/notifications": ADMINS,

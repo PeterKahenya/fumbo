@@ -50,6 +50,20 @@ def _provenance(world: World) -> list[dict[str, Any]]:
     ]
 
 
+def _query(world: World) -> list[dict[str, Any]]:
+    return [
+        {
+            "url": "/api/data/query",
+            "json": {
+                "table_id": str(table.id),
+                "select": [{"column_id": str(column_id)} for column_id in table.columns.values()],
+                "limit": 500,
+            },
+        }
+        for table in world.tables.values()
+    ]
+
+
 # Routes for everyone that return nothing extracted.
 WITHOUT_DATA = {
     "GET /api/auth/me",
@@ -63,6 +77,7 @@ CALLS: dict[str, Calls] = {
     "GET /api/catalogue/{table_id}": _every_table("/api/catalogue/{table_id}"),
     "GET /api/data/{table_id}/rows": _every_table("/api/data/{table_id}/rows", limit=200),
     "GET /api/data/{table_id}/rows/{row_id}/provenance": _provenance,
+    "POST /api/data/query": _query,
 }
 
 

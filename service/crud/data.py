@@ -1,6 +1,8 @@
 """Raw rows of extracted tables (spec 13)."""
 
 from collections.abc import Sequence
+from datetime import date
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -12,7 +14,9 @@ from crud.catalogue import describe_columns, read_columns
 from models import DataColumn, Operation
 from runtime import Runtime
 from schema.data import DataRow, RowPage, StoredRows
+from schema.widgets import Query, QueryResult
 from utils.pagination import cut_page
+from utils.query_builder import build_query
 from utils.reader import data_table, read_data
 
 MAX_TABLES_PER_RUN = 10  # of what a run stored, the tables it wrote to last
@@ -56,6 +60,42 @@ async def read_rows(
 
 def _values(source: TableClause, columns: Sequence[DataColumn]) -> list[ColumnElement[Any]]:
     return [source.c[column.name] for column in columns]
+
+
+async def answer_query(
+    session: AsyncSession,
+    runtime: Runtime,
+    allowed: AllowedTables,
+    query: Query,
+    *,
+    since: date | None = None,
+) -> QueryResult:
+    """Return the figures a query asks for.
+
+    Args:
+        session: The database session.
+        runtime: The service's runtime.
+        allowed: The tables the reader may see.
+        query: The question.
+        since: Only rows from this day on, for a table that has dates.
+
+    Raises:
+        ApiError: 404 if the user may not see the table, or there's no such table. 422 if the
+            query doesn't fit it, or takes too long.
+    """
+    table = require_table(allowed, query.table_id)
+    built = build_query(table, await read_columns(session, table.id), query, since=since)
+    page, is_cut_short = cut_page(await read_data(runtime, built.statement), built.limit)
+    return QueryResult(
+        columns=built.columns,
+        rows=[[plain_number(value) for value in row] for row in page],
+        is_cut_short=is_cut_short,
+    )
+
+
+def plain_number(value: Any) -> Any:
+    """Return an exact number as the kind charts can draw, and anything else as it is."""
+    return float(value) if isinstance(value, Decimal) else value
 
 
 async def read_run_rows(
