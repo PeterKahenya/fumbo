@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
+  formatCountdown,
+  formatTimeOfDay,
   countOf,
   formatBytes,
   formatDate,
@@ -86,4 +88,17 @@ test("initials come from a name, or from an email until there is one", () => {
   expect(initials("Amina Wanjiru")).toBe("AW");
   expect(initials("Amina Njeri Wanjiru")).toBe("AW");
   expect(initials("brian.otieno@example.com")).toBe("B");
+});
+
+test.each([
+  [2_832, "47:12"],
+  [59, "0:59"],
+  [7_265, "2:01:05"],
+  [-4, "0:00"],
+])("%s seconds are counted down as %s", (seconds, words) => {
+  expect(formatCountdown(seconds)).toBe(words);
+});
+
+test("a log's times go to the second", () => {
+  expect(formatTimeOfDay("2026-12-18T12:30:41.5Z")).toBe("15:30:41");
 });

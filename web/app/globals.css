@@ -155,6 +155,7 @@
   --animate-working-dots: working-dots 1200ms ease-in-out infinite;
   --animate-progress-sweep: progress-sweep 1800ms ease-in-out infinite;
   --animate-skeleton-shimmer: skeleton-shimmer 1400ms linear infinite;
+  --animate-caret: caret 1000ms steps(2, jump-none) infinite;
   --animate-spinner: spinner 900ms linear infinite;
 
   @keyframes fade-in {
@@ -223,6 +224,11 @@
     }
     to {
       background-position: 0 0;
+    }
+  }
+  @keyframes caret {
+    to {
+      opacity: 0;
     }
   }
   @keyframes spinner {
@@ -305,6 +311,11 @@
       "zero" 1,
       "tnum" 1;
   }
+}
+
+/* The live run's "Pause animation". */
+[data-paused] * {
+  animation-play-state: paused !important;
 }
 
 @layer base {

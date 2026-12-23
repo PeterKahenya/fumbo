@@ -8,6 +8,7 @@ const service = process.env.SERVICE_URL;
 const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
+  agentRules: false, // the instructions for agents are in the AGENTS.md at the root
   experimental: { proxyTimeout: SERVICE_TIMEOUT_MS },
   // The gateway does this in production (architecture §9.4).
   rewrites: async () =>

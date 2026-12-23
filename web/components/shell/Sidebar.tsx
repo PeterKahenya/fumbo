@@ -9,6 +9,7 @@ import { Icon, type IconName } from "@/components/ui/Icon";
 import { Logo } from "@/components/ui/Logo";
 import { logout } from "@/lib/api/auth";
 import { useAction } from "@/lib/hooks/useAction";
+import { useRunCounts } from "@/lib/hooks/useRuns";
 import { useSession } from "@/lib/providers/AppProviders";
 import { isAdmin } from "@/lib/types/auth";
 import { goTo } from "@/lib/utils/navigate";
@@ -30,6 +31,46 @@ function NavItem({ href, icon, label, badge }: NavItemProps) {
       <span className="max-lg:sr-only">{label}</span>
       {badge}
     </Link>
+  );
+}
+
+/** The pages about tasks and their runs, with what is live and what waits. */
+function AdminWork() {
+  const { data: counts = {} } = useRunCounts();
+  const live = counts.running ?? 0;
+  const waiting = counts.awaiting_approval ?? 0;
+  return (
+    <>
+      <NavItem href="/tasks" icon="tasks" label="Tasks" />
+      <NavItem
+        href="/runs"
+        icon="runs"
+        label="Runs"
+        badge={
+          live > 0 && (
+            <span className="figure ml-auto flex items-center gap-sm text-figure-sm text-on-surface-muted max-lg:absolute max-lg:top-xs max-lg:right-xs">
+              <span
+                aria-hidden="true"
+                className="size-[7px] animate-live-pulse rounded-full bg-accent [animation-iteration-count:3]"
+              />
+              <span className="max-lg:sr-only">{live} live</span>
+            </span>
+          )
+        }
+      />
+      <NavItem
+        href="/approvals"
+        icon="approvals"
+        label="Approvals"
+        badge={
+          waiting > 0 && (
+            <span className="figure ml-auto rounded-sm bg-warning px-xs text-figure-sm text-on-warning max-lg:absolute max-lg:top-xxs max-lg:right-xxs">
+              {waiting} <span className="sr-only">waiting</span>
+            </span>
+          )
+        }
+      />
+    </>
   );
 }
 
@@ -57,6 +98,7 @@ export function Sidebar() {
           <div className="figure px-[9px] pt-[14px] pb-xs text-eyebrow text-on-surface-subtle max-lg:sr-only">
             ADMIN
           </div>
+          <AdminWork />
           <NavItem href="/settings" icon="settings" label="Settings" />
           {user.role === "superuser" && <NavItem href="/users" icon="users" label="Users" />}
         </>

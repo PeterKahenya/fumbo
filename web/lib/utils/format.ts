@@ -40,6 +40,17 @@ export function formatTime(moment: Moment): string {
   return `${hour}:${minute}`;
 }
 
+const secondsParts = new Intl.DateTimeFormat("en-GB", {
+  timeZone: TIME_ZONE,
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
+
+/** Write a time of day to the second, for a log: "15:30:41". */
+export const formatTimeOfDay = (moment: Moment): string => secondsParts.format(new Date(moment));
+
 /** Write a moment whose timing matters: "Fri 18 Dec 2026, 15:30 EAT". */
 export function formatDateTime(moment: Moment): string {
   return `${partsOf(moment).weekday} ${formatDate(moment)}, ${formatTime(moment)} EAT`;
@@ -69,6 +80,15 @@ export function formatTimeLeft(seconds: number): string {
   if (seconds < 3_600) return `${Math.floor(seconds / 60)} min left`;
   if (seconds < 2 * 86_400) return `${Math.floor(seconds / 3_600)} h left`;
   return `${Math.floor(seconds / 86_400)} days left`;
+}
+
+/** Write a countdown: "47:12", or "2:01:05" when there are hours. */
+export function formatCountdown(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(whole / 3_600);
+  const parts = [Math.floor((whole % 3_600) / 60), whole % 60];
+  const [minutes, rest] = parts.map((part) => String(part).padStart(2, "0"));
+  return hours ? `${hours}:${minutes}:${rest}` : `${parts[0]}:${rest}`;
 }
 
 /** Write a span that someone set: "15 minutes", "1 hour". */

@@ -57,11 +57,31 @@ export const tableTitles = z.object({
   columns: z.record(z.string(), z.string()),
 });
 
-export const tableChanges = z.object({
-  title: z.string(),
-  inserted: z.number().default(0),
-  updated: z.number().default(0),
-  deleted: z.number().default(0),
+/** What a run left behind, table by table. */
+export const runReport = z.object({
+  source_unchanged: z.boolean(),
+  tables: z.array(
+    z.object({
+      table_id: id,
+      title: z.string().nullable(),
+      change: z.enum(["created", "changed", "removed"]).nullable(),
+      columns: z.array(z.object({ title: z.string(), change: z.string() })),
+      inserted: z.number(),
+      updated: z.number(),
+      deleted: z.number(),
+      already_stored: z.number(),
+    }),
+  ),
+  revisions: z.object({ applied: z.number(), rejected: z.number(), timed_out: z.number() }),
+  declined: z.array(
+    z.object({
+      operation_id: id,
+      kind: z.string(),
+      status: z.string(),
+      table: z.string().nullable(),
+      feedback: z.string().nullable(),
+    }),
+  ),
 });
 
 export const rollbackStatus = z.enum([
@@ -91,7 +111,7 @@ export const run = runSummary.extend({
       retrieved_at: moment,
     })
     .nullable(),
-  summary: z.record(z.string(), z.unknown()).nullable(),
+  summary: runReport.nullable(),
   titles: z.record(z.string(), tableTitles),
 });
 
@@ -123,4 +143,5 @@ export type ListedRun = z.infer<typeof listedRun>;
 export type RunList = z.infer<typeof runList>;
 export type Run = z.infer<typeof run>;
 export type RunEvent = z.infer<typeof runEvent>;
+export type RunReport = z.infer<typeof runReport>;
 export type Titles = Run["titles"];
