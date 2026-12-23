@@ -145,12 +145,166 @@
   --shadow-tooltip: 0 8px 24px rgb(0 0 0 / 0.5);
   --shadow-popover: 0 16px 40px rgb(0 0 0 / 0.6);
   --shadow-dialog: 0 24px 64px rgb(0 0 0 / 0.7);
+
+  --animate-surface-enter: surface-enter 180ms ease-out backwards;
+  --animate-scrim-enter: fade-in 200ms ease-out backwards;
+  --animate-content-enter: content-enter 500ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  --animate-chart-draw: chart-draw 1400ms cubic-bezier(0.3, 0.6, 0.2, 1) backwards;
+  --animate-chart-grow: chart-grow 600ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  --animate-live-pulse: live-pulse 1600ms ease-in-out infinite;
+  --animate-working-dots: working-dots 1200ms ease-in-out infinite;
+  --animate-progress-sweep: progress-sweep 1800ms ease-in-out infinite;
+  --animate-skeleton-shimmer: skeleton-shimmer 1400ms linear infinite;
+  --animate-spinner: spinner 900ms linear infinite;
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes surface-enter {
+    from {
+      opacity: 0;
+      transform: translateY(-4px) scale(0.98);
+    }
+  }
+  @keyframes content-enter {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+  }
+  @keyframes chart-draw {
+    from {
+      stroke-dashoffset: 1;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+  @keyframes chart-grow {
+    from {
+      transform: scaleY(0);
+    }
+  }
+  @keyframes live-pulse {
+    0% {
+      box-shadow: 0 0 0 0 rgb(51 140 237 / 0.6);
+    }
+    50% {
+      opacity: 0.3;
+    }
+    100% {
+      box-shadow: 0 0 0 7px rgb(51 140 237 / 0);
+    }
+  }
+  @keyframes working-dots {
+    0%,
+    70%,
+    100% {
+      opacity: 0.3;
+    }
+    35% {
+      opacity: 1;
+      transform: translateY(-2px);
+    }
+  }
+  @keyframes progress-sweep {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(250%);
+    }
+  }
+  @keyframes skeleton-shimmer {
+    from {
+      background-position: 200% 0;
+    }
+    to {
+      background-position: 0 0;
+    }
+  }
+  @keyframes spinner {
+    to {
+      transform: rotate(360deg);
+    }
+  }
 }
 
 /* Every figure: Geist Mono with a slashed zero and digits of one width. */
 @utility figure {
   font-family: var(--font-mono);
-  font-feature-settings: "zero" 1, "tnum" 1;
+  font-feature-settings:
+    "zero" 1,
+    "tnum" 1;
+}
+
+/* Something on its way. It stops after 5 seconds, as looping motion does off the live screen. */
+@utility skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--color-surface-card) 0%,
+    var(--color-gridline) 50%,
+    var(--color-surface-card) 100%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1400ms linear 3.5;
+}
+
+/* The faint dots behind signing in: the one decorative background. */
+@utility dot-grid {
+  background-image: radial-gradient(var(--color-line) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+@layer components {
+  /* A table inside a card: figures go right in Geist Mono with `num`. */
+  .data-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: var(--text-body-sm);
+  }
+  .data-table :is(th, td) {
+    height: var(--spacing-row-height);
+    padding: 4px 12px;
+    border-bottom: 1px solid var(--color-line);
+    text-align: left;
+    font-weight: 400;
+    white-space: nowrap;
+  }
+  .data-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    height: 30px;
+    background: var(--color-surface-inset);
+    color: var(--color-on-surface-subtle);
+    font-size: var(--text-table-header);
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .data-table tbody tr:last-child > * {
+    border-bottom: 0;
+  }
+  .data-table tbody tr:hover > * {
+    background-color: var(--color-surface-row-hover);
+  }
+  .data-table.dense tbody :is(th, td) {
+    height: var(--spacing-row-height-dense);
+    font-size: var(--text-caption);
+  }
+  .data-table .num {
+    text-align: right;
+  }
+  .data-table tbody .num {
+    font-family: var(--font-mono);
+    font-feature-settings:
+      "zero" 1,
+      "tnum" 1;
+  }
 }
 
 @layer base {

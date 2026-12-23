@@ -8,6 +8,7 @@ export default defineConfig({
     environment: "jsdom",
     include: ["__tests__/**/*.test.{ts,tsx}"],
     setupFiles: ["./vitest.setup.ts"],
-    coverage: { include: ["lib/**"], thresholds: { lines: 85 } },
+    // `server.ts` runs only while Next.js builds a page, so Playwright tests it.
+    coverage: { include: ["lib/**"], exclude: ["lib/api/server.ts"], thresholds: { lines: 85 } },
   },
 });

@@ -2,12 +2,15 @@ import { render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { Logo } from "@/components/ui/Logo";
 
-it.each([false, true])("the logo is named Fumbo and takes the text colour (mark only: %s)", (markOnly) => {
-  render(<Logo markOnly={markOnly} />);
+it.each([false, true])(
+  "the logo is named Fumbo and takes the text colour (mark only: %s)",
+  (markOnly) => {
+    render(<Logo markOnly={markOnly} />);
 
-  const logo = screen.getByRole("img", { name: "Fumbo" });
-  expect(logo.outerHTML).toContain("currentColor");
-});
+    const logo = screen.getByRole("img", { name: "Fumbo" });
+    expect(logo.outerHTML).toContain("currentColor");
+  },
+);
 
 it("the mark alone is narrower than the full logo", () => {
   const { container } = render(
