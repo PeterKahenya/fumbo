@@ -522,6 +522,29 @@ async def test_pinning_twice_at_once_makes_one_dashboard(
     assert len({pin.json()["dashboard_id"] for pin in pins}) == 1
 
 
+async def test_a_part_can_be_pinned_to_a_chosen_dashboard(
+    without_access: httpx.AsyncClient,
+    with_access: httpx.AsyncClient,
+    world: World,
+    assistant: ListeningModel,
+) -> None:
+    assistant.says(_answers(TABLE))
+    message = (await _ask(without_access, await _start(without_access)))[-1]["message_id"]
+    path = f"/api/messages/{message}/parts/0/pin"
+    mine, theirs = [
+        (await browser.post("/api/dashboards", json={"title": "FX desk"})).json()["id"]
+        for browser in (without_access, with_access)
+    ]
+
+    pinned = await without_access.post(path, json={"dashboard_id": mine})
+    refused = await without_access.post(path, json={"dashboard_id": theirs})
+
+    assert (pinned.status_code, pinned.json()["dashboard_id"]) == (201, mine)
+    assert refused.status_code == 404
+    [listed] = (await without_access.get("/api/dashboards")).json()["dashboards"]
+    assert (listed["title"], listed["widget_count"], listed["pinned_count"]) == ("FX desk", 1, 1)
+
+
 async def test_words_cannot_be_pinned(
     without_access: httpx.AsyncClient, world: World, assistant: ListeningModel
 ) -> None:

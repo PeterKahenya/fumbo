@@ -127,7 +127,8 @@ async def test_who_completed_setup_is_recorded(
 async def _sign_up(
     client: httpx.AsyncClient, email: str = "jane@example.com", password: str = NEW_PASSWORD
 ) -> httpx.Response:
-    return await client.post("/api/auth/signup", json={"email": email, "password": password})
+    body = {"name": "Jane Doe", "email": email, "password": password}
+    return await client.post("/api/auth/signup", json=body)
 
 
 async def test_the_sign_in_page_learns_only_whether_sign_up_is_open(
@@ -155,7 +156,8 @@ async def test_someone_who_signs_up_is_an_explorer_and_signed_in(
 
     assert response.status_code == 201
     assert response.json()["role"] == "explorer"
-    assert (await client.get("/api/auth/me")).json()["email"] == "jane@example.com"
+    me = (await client.get("/api/auth/me")).json()
+    assert (me["name"], me["email"]) == ("Jane Doe", "jane@example.com")
 
 
 async def test_signing_up_refuses_a_taken_email_and_a_short_password(
@@ -169,3 +171,12 @@ async def test_signing_up_refuses_a_taken_email_and_a_short_password(
 
     assert (taken.status_code, taken.json()["code"]) == (409, "email_taken")
     assert (short.status_code, list(short.json()["fields"])) == (422, ["password"])
+
+
+async def test_the_settings_say_who_changed_them_last(admin: httpx.AsyncClient) -> None:
+    assert (await admin.get("/api/settings")).json()["updated_by"] is None
+
+    changed = await admin.patch("/api/settings", json={"watch_interval_seconds": 30})
+
+    assert changed.json()["updated_by"] == "admin@example.com"
+    assert (await admin.get("/api/settings")).json() == changed.json()

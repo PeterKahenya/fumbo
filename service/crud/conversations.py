@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from assistant.answer import Said, answer_question
 from assistant.parts import DraftPart
 from crud.access import AllowedTables, allowed_tables, require_table
-from crud.dashboards import add_widget, get_default
+from crud.dashboards import add_widget, get_dashboard, get_default
 from crud.data import answer_sql
 from errors import ApiError, not_found
 from models import Conversation, Message, MessageTable, User
@@ -303,16 +303,33 @@ async def read_part_data(
 
 
 async def pin_part(
-    session: AsyncSession, user: User, allowed: AllowedTables, message_id: UUID, index: int
+    session: AsyncSession,
+    user: User,
+    allowed: AllowedTables,
+    message_id: UUID,
+    index: int,
+    dashboard_id: UUID | None,
 ) -> Pinned:
-    """Copy a chart or table of an answer to the user's default dashboard.
+    """Copy a chart or table of an answer to a dashboard.
+
+    Args:
+        session: The database session.
+        user: Who pins it.
+        allowed: The tables they may see.
+        message_id: The answer.
+        index: Which part of it.
+        dashboard_id: The dashboard. The user's default one if left out.
 
     Raises:
-        ApiError: 404 if the user may not see it, or there's no such part. 409 if the dashboard
-            is full. 422 if it isn't a chart or table, or can't be read any more.
+        ApiError: 403 if the user may not change the dashboard. 404 if they may not see it or
+            the part, or there's no such one. 409 if the dashboard is full. 422 if the part
+            isn't a chart or table, or can't be read any more.
     """
     part = await _get_drawn_part(session, user, allowed, message_id, index)
-    dashboard = await get_default(session, user, allowed)
+    if dashboard_id is None:
+        dashboard = await get_default(session, user, allowed)
+    else:
+        dashboard = await get_dashboard(session, user, allowed, dashboard_id, for_change=True)
     new = NewWidget(title=part.title, spec=part.spec)
     widget = await add_widget(session, allowed, dashboard, new, "pinned_answer")
     widget.pinned_from_message_id = message_id

@@ -21,12 +21,12 @@ class DataRow(BaseModel):
 
 
 class RowPage(BaseModel):
-    """Part of a table, in the order it was stored."""
+    """Part of a table, the last stored first."""
 
     columns: list[ColumnOut]
     rows: list[DataRow]
     next: int | None
-    """Pass it as `after` to read on; empty at the end."""
+    """Pass it as `before` to read on; empty at the end."""
 
 
 class StoredRows(TableRef):

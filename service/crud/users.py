@@ -38,6 +38,7 @@ async def lock_session(session: AsyncSession, user: User) -> None:
 async def create_user(
     session: AsyncSession,
     *,
+    name: str,
     email: str,
     password_hash: str,
     role: UserRole,
@@ -49,6 +50,7 @@ async def create_user(
         ApiError: 409 if the email is taken.
     """
     user = User(
+        name=name,
         email=email,
         password_hash=password_hash,
         role=role,
@@ -67,15 +69,25 @@ async def list_users(session: AsyncSession) -> Sequence[User]:
     return (await session.scalars(select(User).order_by(User.email))).all()
 
 
-async def get_changeable_user(session: AsyncSession, user_id: UUID) -> User:
-    """Return a user the superuser may change, which is anyone but themselves.
+async def get_user(session: AsyncSession, user_id: UUID) -> User:
+    """Return a user.
 
     Raises:
-        ApiError: 404 if there's no such user, or 409 if it's the superuser.
+        ApiError: 404 if there's no such user.
     """
     user = await session.get(User, user_id)
     if user is None:
         raise not_found("That user")
+    return user
+
+
+async def get_changeable_user(session: AsyncSession, user_id: UUID) -> User:
+    """Return a user whose role, access or password can be changed: anyone but the superuser.
+
+    Raises:
+        ApiError: 404 if there's no such user, or 409 if it's the superuser.
+    """
+    user = await get_user(session, user_id)
     if user.role == "superuser":
         raise ApiError(409, "superuser_protected", "The superuser can't be changed here.")
     return user

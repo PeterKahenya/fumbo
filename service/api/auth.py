@@ -82,7 +82,11 @@ async def sign_up(body: SignUp, response: Response, runtime: RuntimeDep) -> User
     password_hash = await hash_password_async(body.password.get_secret_value())
     async with unit_of_work(runtime) as work:
         user = await create_user(
-            work.session, email=body.email, password_hash=password_hash, role="explorer"
+            work.session,
+            name=body.name,
+            email=body.email,
+            password_hash=password_hash,
+            role="explorer",
         )
     _start_session(response, runtime, user)
     return user

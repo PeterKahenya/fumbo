@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from models.settings import TableVisibility
 from schema.base import Change
@@ -17,8 +17,6 @@ MAX_APPROVAL_TIMEOUT_MINUTES = 7 * 24 * 60
 class SettingsOut(BaseModel):
     """The system settings, as admins see them."""
 
-    model_config = ConfigDict(from_attributes=True)
-
     is_setup_complete: bool
     setup_completed_at: datetime | None
     self_signup_enabled: bool
@@ -30,6 +28,8 @@ class SettingsOut(BaseModel):
     email_on_unhandled_file: bool
     new_table_visibility: TableVisibility
     home_dashboard_id: UUID | None
+    updated_by: str | None
+    """The name of the admin who changed them last."""
     updated_at: datetime
 
 

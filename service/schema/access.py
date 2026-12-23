@@ -13,6 +13,7 @@ class ExplorerAccess(BaseModel):
     """An explorer and the tables they were given, besides those open to every explorer."""
 
     id: UUID
+    name: str
     email: str
     table_ids: list[UUID]
 

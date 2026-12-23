@@ -1221,7 +1221,7 @@ Runs that are running or awaiting approval can't be rolled back; completed, fail
 - Requests that change things must carry an `Origin` header matching the site's own origin, which protects against CSRF. A request with no `Origin` header is rejected too.
 - Sign-up returns 403 when self sign-up is off. Users who sign up get the explorer role (assumption 2). The public `GET /auth/config` tells the sign-up page whether self sign-up is on.
 - When the superuser adds a user or resets a password, the service generates a temporary password (20 random characters from `secrets`), stores only its hash, and returns it once for the superuser to pass on. It is never shown again. `must_change_password` is set, and a reset also increments `session_version`, so the user is logged out everywhere (spec 2). Until they change it (`POST /auth/password`), every other request returns 403 with a code that makes the web show `/change-password`.
-- `PATCH /users/{id}` accepts only the `admin` and `explorer` roles, can't change the superuser, and can't deactivate the caller. `POST /users/{id}/password-reset` doesn't apply to the superuser, who changes their own password with `POST /auth/password`.
+- `PATCH /users/{id}` accepts only the `admin` and `explorer` roles, can't change anything about the superuser but their name, and can't deactivate the caller. `POST /users/{id}/password-reset` doesn't apply to the superuser, who changes their own password with `POST /auth/password`.
 - `cli.py bootstrap` creates the superuser from `SUPERUSER_EMAIL` and `SUPERUSER_PASSWORD` if none exists (assumption 1). It runs in the migrate step.
 - A password has at least 12 characters and at most 72 bytes, which is all bcrypt can use.
 - After 5 attempts in 15 minutes for one email and IP address, signing in answers 429 until the window passes. A Redis counter goes up before the password is checked, so parallel guesses can't slip through, and is cleared by a successful sign-in. Guessing the current password on `POST /auth/password` is limited in the same way. Attempts aren't limited per address alone, and neither is self sign-up.
@@ -1236,17 +1236,17 @@ All routes are under `/api`. OpenAPI docs are at `/api/docs`.
 | Area | Endpoints | Who |
 |---|---|---|
 | Auth | `POST /auth/signup`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `POST /auth/password`, `GET /auth/config` | anyone |
-| Users | `GET, POST /users` (email and role; returns a temporary password once), `PATCH /users/{id}` (role, active), `POST /users/{id}/password-reset` (returns a temporary password once) | superuser |
+| Users | `GET, POST /users` (name, email and role; returns a temporary password once), `PATCH /users/{id}` (name, role, active), `POST /users/{id}/password-reset` (returns a temporary password once) | superuser |
 | Settings & setup | `GET, PATCH /settings` (home dashboard; self sign-up: superuser only), `POST /setup/complete` | admin |
 | Home | `GET /home`: the home dashboard's widgets and the recently updated tables; for admins also the active runs and recent activity | everyone, filtered by access |
 | Search | `GET /search?q=`: data tables (by title, name and description) and dashboards; for admins also tasks, and runs by task and number ("bulletin 148") | everyone, filtered by access |
 | Files | `POST /files` (upload), `GET /files?status=unhandled`, `PATCH /files/{id}` (ignore) | admin |
-| Tasks | `GET, POST /tasks`, `GET, PATCH, DELETE /tasks/{id}` | admin |
+| Tasks | `GET, POST /tasks`, `GET, PATCH, DELETE /tasks/{id}`, `POST /tasks/{id}/runs` | admin |
 | Runs | `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/events`, `GET /runs/{id}/rows` (the latest rows it stored), `GET /runs/{id}/stream` (SSE), `POST /runs/{id}/cancel`, `POST /runs/{id}/rerun`, `GET /sources/{id}/snapshot` | admin |
 | Rollbacks | `POST /runs/{id}/rollbacks`, `GET /rollbacks/{id}`, `POST /rollbacks/{id}/confirm`, `POST /rollbacks/{id}/cancel` | admin |
 | Approvals | `GET /approvals`, `GET /approvals/{id}`, `POST /approvals/{id}/decisions` | admin |
-| Catalogue | `GET /catalogue?q=&task_id=`, `GET /catalogue/{table_id}` (with related tables), `GET /catalogue/{table_id}/view` (the user's own view of it), `PATCH /catalogue/{table_id}` (visibility: admin) | everyone, filtered by access |
-| Data | `GET /data/{table_id}/rows?after=&limit=`, `POST /data/query`, `GET /data/{table_id}/rows/{row_id}/provenance?column_id=` | everyone, filtered by access |
+| Catalogue | `GET /catalogue?q=&task_id=`, `GET /catalogue/{table_id}` (with related tables), `GET /catalogue/{table_id}/view` (the user's own view of it), `GET /catalogue/{table_id}/history` (what each run did to it: admin), `PATCH /catalogue/{table_id}` (visibility: admin) | everyone, filtered by access |
+| Data | `GET /data/{table_id}/rows?before=&limit=` (newest first), `POST /data/query`, `GET /data/{table_id}/rows/{row_id}/provenance?column_id=` | everyone, filtered by access |
 | Access | `GET /access` (explorers and their grants), `GET, PUT /access/{user_id}` (table IDs) | admin |
 | Dashboards | `GET, POST /dashboards`, `GET, PATCH, DELETE /dashboards/{id}`, `POST, PATCH, DELETE /dashboards/{id}/widgets[/{wid}]`, `GET /dashboards/{id}/widgets/{wid}/data?time_range=`, `POST /dashboards/{id}/publish` and `/unpublish` (admin) | everyone, by ownership |
 | Assistant | `GET, POST /conversations`, `GET /conversations/{id}`, `POST /conversations/{id}/messages` (SSE), `GET /messages/{id}/parts/{n}/data`, `POST /messages/{id}/parts/{n}/pin` | everyone, by ownership |
@@ -1257,9 +1257,11 @@ All routes are under `/api`. OpenAPI docs are at `/api/docs`.
 
 **Tasks.** The API and the database check the same rules (§4.2). The service works out `next_run_at` when a task is saved, and again when its schedule, time zone or pause changes. A schedule has five plain cron fields. A field that belongs to another source or trigger is refused; when a task's source changes, what belonged to the old one is dropped.
 
-**Runs.** `GET /runs` filters by `task_id` and any number of `status` values, and pages with `before`. `GET /runs/{id}` also holds `titles`, the readable names of tables and columns by stored name, because the log holds what the agent wrote. A run's snapshot is always a download, never shown in the browser: a page's scripts would run on Fumbo's own address. Only a finished run can be re-run, and not after its task was deleted. Changing a task to one-off starts it, as saving a new one does.
+**People.** Everywhere the API says who did something, it gives their name, or their email until they have one. The first superuser starts without a name and can give themselves one.
 
-**Approvals.** `GET /approvals` returns every approval that waits, soonest to run out first, then closed ones in pages. Previews reach the web by readable name only: no stored names and no DDL. Once `expires_at` has passed, a decision is refused even if `approvals.expire` hasn't run yet. Feedback is a rejection with a message. Deciding locks the approval before its operations, as the timeout and cancelling do.
+**Runs.** `GET /runs` filters by `task_id` and any number of `status` values, and pages with `before`. It says how much each run changed, and how many runs have each status. `POST /tasks/{id}/runs` starts one by hand, as a `one_off` run, for any task that doesn't wait for files. `GET /runs/{id}` also holds `titles`, the readable names of tables and columns by stored name, because the log holds what the agent wrote. A run's snapshot is always a download, never shown in the browser: a page's scripts would run on Fumbo's own address. Only a finished run can be re-run, and not after its task was deleted. Changing a task to one-off starts it, as saving a new one does.
+
+**Approvals.** `GET /approvals` returns every approval that waits, soonest to run out first, then closed ones in pages. Each lists what it would change. `GET /approvals/{id}` adds the previews and, from the converted sections, the part of the source each change came from (at most 20,000 characters, as plain text). Previews reach the web by readable name only: no stored names and no DDL. Once `expires_at` has passed, a decision is refused even if `approvals.expire` hasn't run yet. Feedback is a rejection with a message. Deciding locks the approval before its operations, as the timeout and cancelling do.
 
 **Rollbacks.** A run has one open rollback at a time. `GET /rollbacks/{id}` returns the plan with its digest, and confirming sends the digest back: if the plan changed since the admin saw it, the answer is 409. `GET /runs/{id}` holds the approval the run waits for, its latest rollback and `is_partly_rolled_back`.
 

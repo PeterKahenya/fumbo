@@ -3,6 +3,7 @@
 import asyncio
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -16,6 +17,7 @@ from tests.factories import (
     insert_approval,
     insert_data_table,
     insert_operation,
+    insert_row,
     insert_run,
     insert_task,
     value_of,
@@ -517,3 +519,110 @@ async def test_a_decision_and_a_cancel_at_once_leave_consistent_statuses(
     assert cancel.status_code == 200
     expected = {200: ("decided", "approved"), 409: ("cancelled", "cancelled")}
     assert statuses == expected[decision.status_code]
+
+
+# --- What the list says --------------------------------------------------------------------
+
+
+async def test_the_list_says_what_each_approval_would_change(
+    admin: httpx.AsyncClient, postgresql: Connection
+) -> None:
+    revision = {
+        "table": "rates",
+        "table_id": AN_ID,
+        "table_title": "Exchange rates",
+        "change": "update_rows",
+        "revision": True,
+        "count": 4,
+        "values": {},
+        "filters": [],
+        "sample": [],
+        "reason": "The bulletin corrects them.",
+        "section": SECTION,
+    }
+    waiting(postgresql, {}, {"kind": "update_rows", "preview": revision})
+    [first, second] = ids_of(postgresql)
+    path = "/api/approvals/{}/decisions"
+    [listed] = (await admin.get("/api/approvals")).json()["approvals"]
+    await admin.post(
+        path.format(listed["id"]),
+        json={"operation_id": second, "decision": "feedback", "message": "Only December."},
+    )
+
+    [listed] = (await admin.get("/api/approvals")).json()["approvals"]
+
+    new, revised = listed["changes"]
+    assert new == {
+        "id": first,
+        "kind": "create_table",
+        "status": "proposed",
+        "table_title": "Exchange rates",
+        "column_title": None,
+        "count": None,
+        "is_revision": False,
+        "decided_by": None,
+        "decided_at": None,
+        "feedback": None,
+    }
+    assert (revised["is_revision"], revised["count"]) == (True, 4)
+    assert (revised["status"], revised["decided_by"], revised["feedback"]) == (
+        "rejected",
+        "admin@example.com",
+        "Only December.",
+    )
+
+
+# --- What the source says ------------------------------------------------------------------
+
+
+def _with_sections(postgresql: Connection, files_root: Path, content: str) -> UUID:
+    """An approval whose run read a source with one converted section."""
+    source = insert_row(
+        postgresql,
+        "sources",
+        {
+            "kind": "web_page",
+            "origin_uri": "https://www.example.com/bulletin",
+            "sha256": "a" * 64,
+            "snapshot_path": f"snapshots/{'a' * 64}",
+            "size_bytes": 1,
+        },
+    )
+    (files_root / "snapshots").mkdir()
+    (files_root / "snapshots" / f"{'a' * 64}.sections.json").write_text(
+        json.dumps([SECTION | {"content": content}])
+    )
+    approval_id = waiting(postgresql)
+    postgresql.execute("UPDATE management.runs SET source_id = %s", [source])
+    postgresql.commit()
+    return approval_id
+
+
+async def test_a_change_comes_with_the_part_of_the_source_it_is_from(
+    admin: httpx.AsyncClient, postgresql: Connection, files_root: Path
+) -> None:
+    approval_id = _with_sections(postgresql, files_root, "| USD | 129.31 |")
+
+    [change] = (await admin.get(f"/api/approvals/{approval_id}")).json()["operations"]
+
+    assert change["excerpt"] == {"text": "| USD | 129.31 |", "is_cut_short": False}
+
+
+async def test_a_long_excerpt_is_cut_short_and_says_so(
+    admin: httpx.AsyncClient, postgresql: Connection, files_root: Path
+) -> None:
+    approval_id = _with_sections(postgresql, files_root, "x" * 30_000)
+
+    [change] = (await admin.get(f"/api/approvals/{approval_id}")).json()["operations"]
+
+    assert change["excerpt"] == {"text": "x" * 20_000, "is_cut_short": True}
+
+
+async def test_an_approval_can_be_read_when_its_source_is_gone(
+    admin: httpx.AsyncClient, postgresql: Connection
+) -> None:
+    approval_id = waiting(postgresql)
+
+    [change] = (await admin.get(f"/api/approvals/{approval_id}")).json()["operations"]
+
+    assert change["excerpt"] is None

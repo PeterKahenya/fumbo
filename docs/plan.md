@@ -807,7 +807,7 @@ Tests first:
 Tests first:
 - `GET /catalogue?q=` returns only allowed tables, searched by title, description and column titles, filterable by the task that fills them, with row and column counts and the time of the last change.
 - `GET /catalogue/{id}` returns the table's columns (titles, descriptions, and how each is written) and its related tables in both directions, only those allowed. A table the caller can't see answers 404, not 403, so its existence isn't revealed.
-- `GET /data/{id}/rows?after=&limit=` pages by `_row_id`, at most 200 rows a page, columns in order and system columns hidden.
+- `GET /data/{id}/rows?before=&limit=` pages by `_row_id`, newest first, at most 200 rows a page, columns in order and system columns hidden.
 - `GET /data/{id}/rows/{row_id}/provenance?column_id=` returns the run (its task, number and time), the source and when it was retrieved, the section with its pages, and whether the value was revised. Admins also get a link to the run and any revision waiting for approval.
 - All four routes join the leak harness.
 
@@ -1038,7 +1038,7 @@ Each needs an answer before the feature named. The recommendation is what the pl
 | What an explorer sees before setup is finished | F3 | The normal Home, with its empty states. |
 | Where the catalogue's "Filled by" comes from | F17 | The tasks whose run summaries list the table. |
 | The time range on the dashboard screen (1M to 2Y) | F20 | A date filter per dashboard, saved with it and applied to every widget with a date column. |
-| DESIGN.md uses "Run now" as a label, but no spec item or route starts a saved task by hand | F5 | Leave it out; re-run covers failed runs. |
+| DESIGN.md uses "Run now" as a label, but no spec item or route starts a saved task by hand | F5 | Built: `POST /tasks/{id}/runs`, for tasks that don't wait for files. |
 
 ### 6.2 Small additions to the architecture
 

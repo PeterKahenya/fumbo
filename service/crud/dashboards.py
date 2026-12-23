@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from uuid import UUID
 
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import Select, and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from crud.access import AllowedTables, require_table
@@ -76,7 +76,30 @@ async def list_dashboards(
         )
         .order_by(Dashboard.scope, Dashboard.title, Dashboard.id)
     )
-    return [summarise(dashboard, owner) for dashboard, owner in rows]
+    found = rows.all()
+    counts = await _count_widgets(session, allowed, [dashboard.id for dashboard, _ in found])
+    return [
+        _summarise(dashboard, owner, *counts.get(dashboard.id, (0, 0)))
+        for dashboard, owner in found
+    ]
+
+
+async def _count_widgets(
+    session: AsyncSession, allowed: AllowedTables, dashboard_ids: Sequence[UUID]
+) -> dict[UUID, tuple[int, int]]:
+    """Return how many widgets of each dashboard the reader sees, and how many were pinned."""
+    pinned = func.count().filter(Widget.origin == "pinned_answer")
+    rows = await session.execute(
+        select(Widget.dashboard_id, func.count(), pinned)
+        .where(Widget.dashboard_id.in_(dashboard_ids), Widget.id.not_in(_hidden_from(allowed)))
+        .group_by(Widget.dashboard_id)
+    )
+    return {dashboard_id: (count, of_answers) for dashboard_id, count, of_answers in rows}
+
+
+def _hidden_from(allowed: AllowedTables) -> Select[UUID]:
+    """Select the widgets that read a table the reader can't see."""
+    return select(WidgetTable.widget_id).where(WidgetTable.table_id.not_in(allowed))
 
 
 async def get_dashboard(
@@ -137,27 +160,33 @@ async def describe_dashboard(
 ) -> DashboardOut:
     """Return a dashboard with the widgets the user may see."""
     owner = await session.get_one(User, dashboard.owner_id)
+    widgets = await visible_widgets(session, allowed, dashboard.id)
+    pinned = sum(widget.origin == "pinned_answer" for widget in widgets)
+    total = await session.scalar(
+        select(func.count()).select_from(Widget).where(Widget.dashboard_id == dashboard.id)
+    )
     return DashboardOut(
-        **dict(summarise(dashboard, owner)),
+        **dict(_summarise(dashboard, owner, len(widgets), pinned)),
         time_range=dashboard.time_range,
         can_edit=can_edit(user, dashboard),
-        widgets=[
-            WidgetOut.model_validate(widget)
-            for widget in await visible_widgets(session, allowed, dashboard.id)
-        ],
+        widgets=[WidgetOut.model_validate(widget) for widget in widgets],
+        hidden_widget_count=(total or 0) - len(widgets),
     )
 
 
-def summarise(dashboard: Dashboard, owner: User) -> DashboardSummary:
-    """Return a dashboard as lists show it."""
+def _summarise(
+    dashboard: Dashboard, owner: User, widget_count: int, pinned_count: int
+) -> DashboardSummary:
     return DashboardSummary(
         id=dashboard.id,
         title=dashboard.title,
         scope=dashboard.scope,
-        author=owner.email,
+        author=owner.display_name,
         table_id=dashboard.data_table_id,
         is_default=dashboard.is_default,
         updated_at=dashboard.updated_at,
+        widget_count=widget_count,
+        pinned_count=pinned_count,
     )
 
 
@@ -403,11 +432,10 @@ async def visible_widgets(
     session: AsyncSession, allowed: AllowedTables, dashboard_id: UUID
 ) -> list[Widget]:
     """Return a dashboard's widgets, without those that read a table the reader can't see."""
-    hidden = select(WidgetTable.widget_id).where(WidgetTable.table_id.not_in(allowed))
     return list(
         await session.scalars(
             select(Widget)
-            .where(Widget.dashboard_id == dashboard_id, Widget.id.not_in(hidden))
+            .where(Widget.dashboard_id == dashboard_id, Widget.id.not_in(_hidden_from(allowed)))
             .order_by(Widget.id)
         )
     )

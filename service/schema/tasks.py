@@ -103,6 +103,13 @@ class LatestRun(BaseModel):
     status: RunStatus
 
 
+class UploadRef(BaseModel):
+    """The upload a task reads."""
+
+    id: UUID
+    name: str
+
+
 class TaskSummary(BaseModel):
     """A task, as the list shows it."""
 
@@ -112,12 +119,18 @@ class TaskSummary(BaseModel):
     name: str
     description: str
     source: TaskSource
+    upload: UploadRef | None = None
+    source_path: str | None
+    source_url: str | None
+    watch_pattern: str | None
     trigger: TriggerKind
     cron: str | None
     timezone: str
     next_run_at: datetime | None
     is_enabled: bool
     latest_run: LatestRun | None = None
+    table_count: int = 0
+    """How many tables its runs have filled."""
 
 
 class TaskList(BaseModel):
@@ -126,21 +139,11 @@ class TaskList(BaseModel):
     tasks: list[TaskSummary]
 
 
-class UploadRef(BaseModel):
-    """The upload a task reads."""
-
-    id: UUID
-    name: str
-
-
 class TaskOut(TaskSummary):
     """Everything about a task."""
 
-    upload: UploadRef | None = None
-    source_path: str | None
-    source_url: str | None
-    watch_pattern: str | None
     special_instructions: str
+    created_by: str | None = None
     created_at: datetime
     updated_at: datetime
 

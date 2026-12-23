@@ -24,6 +24,7 @@ from schema.conversations import (
     ConversationSummary,
     NewQuestion,
     Pinned,
+    PinTarget,
 )
 from schema.widgets import QueryResult
 from utils.sse import sse_response
@@ -89,7 +90,13 @@ async def read_data_of_part(
 
 @router.post("/messages/{message_id}/parts/{index}/pin", status_code=201)
 async def pin_part_of_answer(
-    message_id: UUID, index: PartIndex, user: CurrentUser, allowed: Allowed, work: WorkDep
+    message_id: UUID,
+    index: PartIndex,
+    user: CurrentUser,
+    allowed: Allowed,
+    work: WorkDep,
+    pin: PinTarget | None = None,
 ) -> Pinned:
-    """Copy a chart or table of an answer to the user's own dashboard."""
-    return await pin_part(work.session, user, allowed, message_id, index)
+    """Copy a chart or table of an answer to a dashboard the user can change."""
+    dashboard_id = pin.dashboard_id if pin else None
+    return await pin_part(work.session, user, allowed, message_id, index, dashboard_id)

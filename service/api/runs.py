@@ -8,7 +8,16 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, Query
 from fastapi.responses import FileResponse, StreamingResponse
 
-from crud.runs import cancel_run, get_source, get_status, list_events, list_runs, read_run, rerun
+from crud.runs import (
+    cancel_run,
+    count_runs,
+    get_source,
+    get_status,
+    list_events,
+    list_runs,
+    read_run,
+    rerun,
+)
 from dependencies import CurrentUser, RuntimeDep, WorkDep, require_role
 from errors import not_found
 from models import Source
@@ -36,7 +45,11 @@ async def read_runs(
     runs, has_more = await list_runs(
         work.session, task_id=task_id, statuses=status, before=before, limit=limit
     )
-    return RunList(runs=runs, next=runs[-1].id if has_more else None)
+    return RunList(
+        runs=runs,
+        counts=await count_runs(work.session, task_id),
+        next=runs[-1].id if has_more else None,
+    )
 
 
 @router.get("/runs/{run_id}")

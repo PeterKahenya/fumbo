@@ -10,6 +10,7 @@ import httpx
 import psycopg
 import pytest
 
+from seed import World
 from tests.conftest import Connection, wait_until_blocked
 from tests.doubles import RecordingSender
 from tests.factories import (
@@ -426,3 +427,45 @@ async def test_a_snapshot_that_is_gone_is_not_found(
 
     assert (await admin.get(f"/api/sources/{source_id}/snapshot")).status_code == 404
     assert (await admin.get(f"/api/sources/{AN_ID}/snapshot")).status_code == 404
+
+
+# --- What they changed ---------------------------------------------------------------------
+
+
+async def test_the_list_says_what_each_run_changed(admin: httpx.AsyncClient, world: World) -> None:
+    second, first = (await admin.get("/api/runs")).json()["runs"]
+
+    stored = dict.fromkeys((146, 147), 0)
+    for number in stored:
+        summary = (await admin.get(f"/api/runs/{world.runs[number]}")).json()["summary"]
+        stored[number] = sum(table["inserted"] for table in summary["tables"])
+    assert first["changes"] == {
+        "inserted": stored[146],
+        "updated": 0,
+        "deleted": 0,
+        "already_stored": 0,
+        "structure": 4,
+    }
+    assert second["changes"] == {
+        "inserted": stored[147],
+        "updated": 1,
+        "deleted": 0,
+        "already_stored": 0,
+        "structure": 0,
+    }
+
+
+async def test_the_list_counts_runs_by_status(
+    admin: httpx.AsyncClient, postgresql: Connection
+) -> None:
+    rates, prices = insert_task(postgresql), insert_task(postgresql)
+    for status in ("completed", "completed", "failed"):
+        insert_run(postgresql, rates, status=status)
+    insert_run(postgresql, prices, status="running")
+
+    listed = (await admin.get("/api/runs", params={"status": "failed"})).json()
+    of_task = (await admin.get("/api/runs", params={"task_id": str(prices)})).json()
+
+    assert len(listed["runs"]) == 1
+    assert listed["counts"] == {"completed": 2, "failed": 1, "running": 1}
+    assert of_task["counts"] == {"running": 1}

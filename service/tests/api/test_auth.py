@@ -37,7 +37,7 @@ async def _login(client: httpx.AsyncClient, email: str, password: str = PASSWORD
 async def test_signing_in_answers_with_the_user_and_starts_a_session(
     client: httpx.AsyncClient, add_person: AddPerson
 ) -> None:
-    jane = add_person("admin", email="jane@example.com")
+    jane = add_person("admin", email="jane@example.com", name="Jane Doe")
 
     response = await _login(client, "jane@example.com")
 
@@ -45,6 +45,7 @@ async def test_signing_in_answers_with_the_user_and_starts_a_session(
     assert response.json() == {
         "id": str(jane.id),
         "email": "jane@example.com",
+        "name": "Jane Doe",
         "role": "admin",
         "must_change_password": False,
     }

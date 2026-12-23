@@ -31,6 +31,17 @@ class RunName(BaseModel):
     number: int
 
 
+class RunChanges(BaseModel):
+    """How much a run changed, in rows, and in changes to the structure of tables."""
+
+    inserted: int = 0
+    updated: int = 0
+    deleted: int = 0
+    already_stored: int = 0
+    """Rows it read that were there already."""
+    structure: int = 0
+
+
 class RunSummary(RunName):
     """A run, as lists show it."""
 
@@ -45,10 +56,18 @@ class RunSummary(RunName):
     """Some of what it did is undone, and some stays because later runs need it."""
 
 
+class ListedRun(RunSummary):
+    """A run with how much it changed."""
+
+    changes: RunChanges
+
+
 class RunList(BaseModel):
     """Runs, newest first."""
 
-    runs: list[RunSummary]
+    runs: list[ListedRun]
+    counts: dict[RunStatus, int]
+    """How many runs have each status, whichever were asked for. One without any is left out."""
     next: UUID | None
     """Pass it as `before` to get the next page; empty on the last."""
 
@@ -97,7 +116,7 @@ class RunOut(RunSummary):
     """Everything about a run but its log."""
 
     triggered_by: str | None
-    """The admin's email, for one-off runs and re-runs."""
+    """The admin, for runs someone asked for."""
     cancelled_by: str | None
     rerun_of: RunRef | None
     approval_id: UUID | None

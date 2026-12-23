@@ -157,6 +157,12 @@ class ConversationOut(ConversationSummary):
     messages: list[MessageOut]
 
 
+class PinTarget(Body):
+    """The dashboard to pin to."""
+
+    dashboard_id: UUID
+
+
 class Pinned(BaseModel):
     """Where a part of an answer was pinned."""
 

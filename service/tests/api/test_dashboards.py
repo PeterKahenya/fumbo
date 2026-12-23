@@ -45,7 +45,7 @@ async def test_a_new_dashboard_is_the_users_own(
     assert {k: made[k] for k in ("title", "scope", "author", "time_range", "can_edit")} == {
         "title": "Macro weekly",
         "scope": "personal",
-        "author": "cynthia.mwangi@example.com",
+        "author": "Cynthia Mwangi",
         "time_range": "all",
         "can_edit": True,
     }
@@ -374,3 +374,23 @@ async def test_unsharing_waits_for_a_choice_of_home_dashboard(
     await asyncio.gather(choosing, unsharing)
 
     assert (await admin.get("/api/settings")).json()["home_dashboard_id"] is None
+
+
+# --- How much is on them -------------------------------------------------------------------
+
+
+async def test_a_dashboard_counts_the_widgets_the_reader_sees_and_those_they_do_not(
+    admin: httpx.AsyncClient,
+    with_access: httpx.AsyncClient,
+    without_access: httpx.AsyncClient,
+    world: World,
+) -> None:
+    made = await _make(admin, _count(world), _count(world, "domestic_debt"))
+    path = f"/api/dashboards/{made['id']}"
+    await admin.post(f"{path}/publish")
+
+    for browser, seen, hidden in ((with_access, 2, 0), (without_access, 1, 1)):
+        [listed] = (await browser.get("/api/dashboards")).json()["dashboards"]
+        opened = (await browser.get(path)).json()
+        assert (listed["widget_count"], listed["pinned_count"]) == (seen, 0)
+        assert (opened["widget_count"], opened["hidden_widget_count"]) == (seen, hidden)

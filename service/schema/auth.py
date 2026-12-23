@@ -3,10 +3,10 @@
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, SecretStr
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, SecretStr
 
 from models.users import UserRole
-from schema.base import Body
+from schema.base import Body, Line
 from security import MAX_PASSWORD_BYTES, MIN_PASSWORD_CHARS
 
 
@@ -36,8 +36,9 @@ class Login(Body):
 
 
 class SignUp(Body):
-    """An email and a new password, to make an account."""
+    """A name, an email and a new password, to make an account."""
 
+    name: Line
     email: Email
     password: NewPassword
 
@@ -55,6 +56,8 @@ class SignedInUser(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    name: str = Field(validation_alias="display_name")
+    """Their email, until they have a name."""
     email: str
     role: UserRole
     must_change_password: bool

@@ -8,7 +8,8 @@ from tests.conftest import PASSWORD, AddPerson, Connection, make_client, sign_in
 
 
 async def _add(client: httpx.AsyncClient, email: str, role: str = "explorer") -> httpx.Response:
-    return await client.post("/api/users", json={"email": email, "role": role})
+    body = {"email": email, "name": "Jane Doe", "role": role}
+    return await client.post("/api/users", json=body)
 
 
 async def _login(client: httpx.AsyncClient, email: str, password: str) -> int:
@@ -125,7 +126,9 @@ async def test_nobody_can_be_made_superuser(
     assert response.status_code == 422
 
 
-@pytest.mark.parametrize("change", [{"role": None}, {"is_active": None}, {"email": "x@y.com"}])
+@pytest.mark.parametrize(
+    "change", [{"role": None}, {"is_active": None}, {"name": " "}, {"email": "x@y.com"}]
+)
 async def test_a_change_that_makes_no_sense_is_refused(
     superuser: httpx.AsyncClient, add_person: AddPerson, change: dict[str, object]
 ) -> None:
@@ -172,3 +175,32 @@ async def test_an_unknown_user_is_not_found(
     response = await superuser.request(method, path, json={"role": "admin"})
 
     assert (response.status_code, response.json()["message"]) == (404, "That user doesn't exist.")
+
+
+async def test_a_user_is_added_with_a_name(superuser: httpx.AsyncClient) -> None:
+    body = {"email": "jane@example.com", "name": "  Jane Doe ", "role": "explorer"}
+
+    added = (await superuser.post("/api/users", json=body)).json()["user"]
+
+    assert (added["name"], added["email"]) == ("Jane Doe", "jane@example.com")
+
+
+async def test_someone_without_a_name_goes_by_their_email_until_they_get_one(
+    superuser: httpx.AsyncClient, add_person: AddPerson
+) -> None:
+    jane = add_person(email="jane@example.com")
+    users = (await superuser.get("/api/users")).json()["users"]
+    assert [u["name"] for u in users] == ["jane@example.com", "root@example.com"]
+
+    changed = await superuser.patch(f"/api/users/{jane.id}", json={"name": "Jane Doe"})
+
+    assert changed.json()["name"] == "Jane Doe"
+
+
+async def test_the_superuser_can_change_their_own_name(superuser: httpx.AsyncClient) -> None:
+    me = (await superuser.get("/api/auth/me")).json()
+
+    changed = await superuser.patch(f"/api/users/{me['id']}", json={"name": "Amina Wanjiru"})
+
+    assert changed.status_code == 200
+    assert (await superuser.get("/api/auth/me")).json()["name"] == "Amina Wanjiru"

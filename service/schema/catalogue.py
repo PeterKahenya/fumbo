@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from models import DataColumn
 from models.settings import TableVisibility
 from schema.base import Body
+from schema.runs import RunName
 
 _DECIMALS_RE = re.compile(r"NUMERIC\(\d+,\s*(\d+)\)")
 
@@ -95,6 +96,42 @@ class TableOut(TableSummary):
 
     columns: list[ColumnOut]
     related: list[RelatedTable]
+
+
+class StructureChange(BaseModel):
+    """A change a run made to a table's structure."""
+
+    kind: str
+    """Such as `create_table` or `add_column`."""
+    column_title: str | None
+
+
+class TableRun(BaseModel):
+    """What one run did to a table."""
+
+    run: RunName
+    at: datetime
+    changes: list[StructureChange]
+    inserted: int = 0
+    updated: int = 0
+    deleted: int = 0
+    is_undone: bool
+    """Whether the run was rolled back since."""
+
+
+class ColumnOrigin(BaseModel):
+    """The run that added a column."""
+
+    column_id: UUID
+    run: RunName
+    at: datetime
+
+
+class TableHistory(BaseModel):
+    """What runs did to a table, newest first."""
+
+    runs: list[TableRun]
+    columns: list[ColumnOrigin]
 
 
 class TableChange(Body):

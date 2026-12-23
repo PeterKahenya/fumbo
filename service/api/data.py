@@ -35,11 +35,11 @@ async def read_table_rows(
     allowed: Allowed,
     work: WorkDep,
     runtime: RuntimeDep,
-    after: Annotated[int, QueryParam(ge=0, le=MAX_ROW_ID)] = 0,
+    before: Annotated[int | None, QueryParam(ge=1, le=MAX_ROW_ID)] = None,
     limit: Annotated[int, QueryParam(ge=1, le=MAX_ROWS)] = 50,
 ) -> RowPage:
-    """Return part of a table, in the order it was stored."""
-    return await read_rows(work.session, runtime, allowed, table_id, after=after, limit=limit)
+    """Return part of a table, the last stored rows first."""
+    return await read_rows(work.session, runtime, allowed, table_id, before=before, limit=limit)
 
 
 @router.get("/data/{table_id}/rows/{row_id}/provenance")

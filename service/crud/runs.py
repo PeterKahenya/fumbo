@@ -9,12 +9,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from crud.approvals import cancel_approval
+from crud.changes import count_changes
 from crud.titles import read_titles
 from errors import ApiError, not_found
 from models import Approval, File, Rollback, Run, RunEvent, Source, Task, User
 from models.runs import RunStatus, RunTrigger
 from runtime import Work
-from schema.runs import RollbackRef, RunOut, RunRef, RunSummary, RunTask, SourceOut
+from schema.runs import (
+    ListedRun,
+    RollbackRef,
+    RunChanges,
+    RunOut,
+    RunRef,
+    RunSummary,
+    RunTask,
+    SourceOut,
+)
 from utils.pagination import cut_page
 
 ACTIVE_STATUSES: frozenset[RunStatus] = frozenset({"queued", "running", "awaiting_approval"})
@@ -92,7 +102,7 @@ async def list_runs(
     statuses: Sequence[RunStatus],
     before: UUID | None,
     limit: int,
-) -> tuple[list[RunSummary], bool]:
+) -> tuple[list[ListedRun], bool]:
     """Return a page of runs, newest first, and whether there are more.
 
     Args:
@@ -111,7 +121,19 @@ async def list_runs(
         query = query.where(Run.id < before)
     rows = await session.execute(query.order_by(Run.id.desc()).limit(limit + 1))
     page, has_more = cut_page(rows.all(), limit)
-    return [summarise_run(*row) for row in page], has_more
+    changes = await count_changes(session, [run.id for run, *_ in page])
+    return [
+        ListedRun(**dict(summarise_run(*row)), changes=changes.get(row[0].id, RunChanges()))
+        for row in page
+    ], has_more
+
+
+async def count_runs(session: AsyncSession, task_id: UUID | None) -> dict[RunStatus, int]:
+    """Return how many runs have each status, of one task or of all."""
+    query = select(Run.status, func.count()).group_by(Run.status)
+    if task_id is not None:
+        query = query.where(Run.task_id == task_id)
+    return dict((await session.execute(query)).all())
 
 
 async def read_run(session: AsyncSession, run_id: UUID) -> RunOut:
@@ -127,8 +149,8 @@ async def read_run(session: AsyncSession, run_id: UUID) -> RunOut:
                 Run,
                 Task,
                 was_rolled_back_in_part(),
-                trigger_user.email,
-                cancel_user.email,
+                trigger_user.display_name,
+                cancel_user.display_name,
                 original,
                 File.original_name,
                 Source,
