@@ -6,6 +6,7 @@ every test that asks for `postgresql` gets a fresh copy of it. The service conne
 own roles, and Redis is the one Compose runs, with keys of each test's own.
 """
 
+import asyncio
 import logging
 import os
 import uuid
@@ -94,6 +95,19 @@ def database_url(postgresql: Connection, role: str) -> str:
     """Return a SQLAlchemy URL for the test database, connecting as `role`."""
     info = postgresql.info
     return f"postgresql+psycopg://{role}@{info.host}:{info.port}/{info.dbname}"
+
+
+async def wait_until_blocked(postgresql: Connection) -> None:
+    """Wait until another connection to the test database is waiting for a lock."""
+    async with asyncio.timeout(5):
+        while True:
+            row = postgresql.execute(
+                "SELECT count(*) FROM pg_locks WHERE NOT granted"
+                " AND pid IN (SELECT pid FROM pg_stat_activity WHERE datname = current_database())"
+            ).fetchone()
+            if row != (0,):
+                return
+            await asyncio.sleep(0.01)
 
 
 @pytest.fixture

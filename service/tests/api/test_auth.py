@@ -1,5 +1,6 @@
 """Signing in and out, and sessions (architecture §6.1)."""
 
+import asyncio
 import logging
 import uuid
 from http.cookies import SimpleCookie
@@ -19,6 +20,7 @@ from tests.conftest import (
     Connection,
     make_client,
     sign_in,
+    wait_until_blocked,
 )
 from tests.doubles import RecordingSender
 
@@ -161,6 +163,48 @@ async def test_the_sixth_failed_attempt_in_fifteen_minutes_has_to_wait(
     assert response.status_code == 429
     assert response.json()["code"] == "too_many_attempts"
     assert 0 < int(response.headers["retry-after"]) <= 15 * 60
+
+
+async def test_guessing_in_parallel_gets_no_more_attempts(
+    client: httpx.AsyncClient, add_person: AddPerson
+) -> None:
+    jane = add_person()
+
+    responses = await asyncio.gather(*(_login(client, jane.email, "wrong") for _ in range(12)))
+
+    assert sorted(r.status_code for r in responses) == [401] * 5 + [429] * 7
+
+
+async def test_the_wait_is_fifteen_minutes_from_the_first_attempt(
+    app: FastAPI, client: httpx.AsyncClient, add_person: AddPerson
+) -> None:
+    jane = add_person()
+    redis = app.state.runtime.redis
+    await _login(client, jane.email, "wrong")
+    [key] = [k async for k in redis.scan_iter(f"{app.state.runtime.redis_prefix}:attempts:*")]
+    assert 890 <= await redis.ttl(key) <= 900
+
+    await redis.expire(key, 100)
+    await _login(client, jane.email, "wrong")
+
+    assert await redis.ttl(key) <= 100
+
+
+async def test_no_database_connection_is_held_while_a_password_is_checked(
+    app: FastAPI, client: httpx.AsyncClient, add_person: AddPerson, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jane = add_person()
+    held: list[int] = []
+    verify = security.verify_password
+
+    def _spy(password: str, password_hash: str) -> bool:
+        held.append(app.state.runtime.engine.pool.checkedout())
+        return verify(password, password_hash)
+
+    monkeypatch.setattr(security, "verify_password", _spy)
+
+    assert (await _login(client, jane.email)).status_code == 200
+    assert held == [0]
 
 
 async def test_attempts_are_counted_for_each_email_and_address(
@@ -333,6 +377,42 @@ async def test_guessing_the_current_password_is_limited_too(
         assert (await client.post("/api/auth/password", json=guess)).status_code == 422
 
     assert (await client.post("/api/auth/password", json=guess)).status_code == 429
+
+
+async def test_a_password_change_cannot_undo_a_reset_made_at_the_same_time(
+    client: httpx.AsyncClient, add_person: AddPerson, postgresql: Connection
+) -> None:
+    sign_in(client, add_person())
+    postgresql.execute(
+        "UPDATE management.users SET password_hash = 'reset', session_version = session_version + 1"
+    )
+
+    change = asyncio.create_task(
+        client.post(
+            "/api/auth/password",
+            json={"current_password": PASSWORD, "new_password": NEW_PASSWORD},
+        )
+    )
+    await wait_until_blocked(postgresql)
+    postgresql.commit()
+
+    assert (await change).status_code == 401
+    row = postgresql.execute("SELECT password_hash FROM management.users").fetchone()
+    assert row == ("reset",)
+
+
+async def test_changing_a_password_clears_the_failed_attempts(
+    client: httpx.AsyncClient, add_person: AddPerson
+) -> None:
+    sign_in(client, add_person())
+    current = PASSWORD
+    for number in range(6):
+        new = f"{NEW_PASSWORD} {number}"
+        response = await client.post(
+            "/api/auth/password", json={"current_password": current, "new_password": new}
+        )
+        assert response.status_code == 200
+        current = new
 
 
 @pytest.mark.parametrize(

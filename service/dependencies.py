@@ -5,7 +5,7 @@ from typing import Annotated, cast
 
 from fastapi import Depends, Request
 
-from errors import ApiError
+from errors import ApiError, not_signed_in
 from models import User
 from models.users import UserRole
 from runtime import Runtime, Work, unit_of_work
@@ -55,15 +55,14 @@ async def get_session_user(request: Request, runtime: RuntimeDep, work: WorkDep)
     Raises:
         ApiError: 401 if nobody is signed in, or the session has ended.
     """
-    refusal = ApiError(401, "not_signed_in", "Sign in to continue.")
     session = read_token(
         request.cookies.get(SESSION_COOKIE, ""), runtime.settings.jwt_secret.get_secret_value()
     )
     if session is None:
-        raise refusal
+        raise not_signed_in()
     user = await work.session.get(User, session.user_id)
     if user is None or not user.is_active or user.session_version != session.version:
-        raise refusal
+        raise not_signed_in()
     return user
 
 

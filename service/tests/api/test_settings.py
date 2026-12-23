@@ -1,9 +1,11 @@
 """System settings, setup and self sign-up (spec 1, 3, 4)."""
 
+import asyncio
+
 import httpx
 import pytest
 
-from tests.conftest import AddPerson, Connection
+from tests.conftest import AddPerson, Connection, wait_until_blocked
 
 NEW_PASSWORD = "a brand new password"
 DEFAULTS = {
@@ -90,6 +92,33 @@ async def test_setup_is_completed_once(admin: httpx.AsyncClient) -> None:
     second = await admin.post("/api/setup/complete")
 
     assert second.json()["setup_completed_at"] == first.json()["setup_completed_at"] is not None
+
+
+async def test_two_admins_completing_setup_at_once_keep_the_first_time(
+    admin: httpx.AsyncClient, postgresql: Connection
+) -> None:
+    postgresql.execute(
+        "UPDATE management.system_settings"
+        " SET is_setup_complete = true, setup_completed_at = '2026-12-01T08:00:00Z'"
+    )
+
+    second = asyncio.create_task(admin.post("/api/setup/complete"))
+    await wait_until_blocked(postgresql)
+    postgresql.commit()
+
+    assert (await second).json()["setup_completed_at"] == "2026-12-01T08:00:00Z"
+
+
+async def test_who_completed_setup_is_recorded(
+    admin: httpx.AsyncClient, postgresql: Connection
+) -> None:
+    await admin.post("/api/setup/complete")
+
+    row = postgresql.execute(
+        "SELECT u.email FROM management.system_settings s"
+        " JOIN management.users u ON u.id = s.updated_by"
+    ).fetchone()
+    assert row == ("admin@example.com",)
 
 
 # --- Self sign-up --------------------------------------------------------------------------

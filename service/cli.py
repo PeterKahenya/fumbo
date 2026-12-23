@@ -25,7 +25,7 @@ def bootstrap(settings: BootstrapSettings) -> None:
     Raises:
         ConfigurationError: If there is no superuser and one can't be created.
     """
-    engine = create_engine(str(settings.migration_database_url))
+    engine = create_engine(str(settings.migration_database_url), hide_parameters=True)
     has_superuser = select(User.id).where(User.role == "superuser")
     try:
         with Session(engine) as session, session.begin():

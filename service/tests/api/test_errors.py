@@ -2,7 +2,7 @@
 
 import httpx
 from fastapi import FastAPI
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from errors import ApiError
 
@@ -49,6 +49,27 @@ async def test_a_validation_error_never_repeats_what_was_sent(
     response = await client.post("/api/orders", json={"count": "my-password"})
 
     assert "my-password" not in response.text
+
+
+class _Upload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+async def test_a_field_named_like_a_part_of_the_request_keeps_its_name(
+    app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    @app.post("/api/uploads")
+    async def create(upload: _Upload) -> None: ...
+
+    response = await client.post("/api/uploads", json={"path": "x"})
+
+    assert list(response.json()["fields"]) == ["path"]
+
+
+async def test_a_body_over_one_megabyte_is_refused(client: httpx.AsyncClient) -> None:
+    response = await client.post("/api/auth/login", content=b"x" * (1024 * 1024 + 1))
+
+    assert response.status_code == 413
 
 
 async def test_an_expected_error_carries_its_own_status_and_code(

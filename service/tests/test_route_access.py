@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.routing import iter_route_contexts
 
 from main import app as the_service
+from tests.conftest import AddPerson, sign_in
 
 ANYONE = frozenset({"nobody", "explorer", "admin", "superuser"})
 SIGNED_IN = ANYONE - {"nobody"}
@@ -30,6 +31,12 @@ ACCESS = {
     "GET /api/settings": ADMINS,
     "PATCH /api/settings": ADMINS,
     "POST /api/setup/complete": ADMINS,
+}
+# What someone with a temporary password can still do.
+WITH_TEMPORARY_PASSWORD = {
+    "GET /api/auth/me",
+    "POST /api/auth/password",
+    "POST /api/auth/logout",
 }
 AN_ID = "0198c5a0-0000-7000-8000-000000000001"
 
@@ -75,3 +82,16 @@ async def test_only_the_roles_in_the_matrix_get_in(
             assert (response.status_code, refusal) == (401, "not_signed_in")
         else:
             assert (response.status_code, refusal) == (403, "not_allowed"), role
+
+
+@pytest.mark.parametrize("route", sorted(r for r, who in ACCESS.items() if who != ANYONE))
+async def test_a_temporary_password_opens_only_what_is_needed_to_change_it(
+    route: str, client: httpx.AsyncClient, add_person: AddPerson
+) -> None:
+    sign_in(client, add_person("superuser", must_change_password=True))
+    method, path = route.split(" ", 1)
+
+    response = await client.request(method, re.sub(r"\{\w+\}", AN_ID, path), json={})
+
+    refusal = response.json().get("code") if response.content else None
+    assert (refusal == "password_change_required") == (route not in WITH_TEMPORARY_PASSWORD)

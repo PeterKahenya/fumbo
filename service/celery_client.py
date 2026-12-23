@@ -32,6 +32,11 @@ def create_celery(redis_url: str) -> Celery:
         broker_transport_options={
             "socket_timeout": BROKER_TIMEOUT_SECONDS,
             "socket_connect_timeout": BROKER_TIMEOUT_SECONDS,
+            # Without these, Kombu tries again for several seconds even when told not to.
+            "max_retries": 1,
+            "interval_start": 0,
+            "interval_step": 0,
+            "interval_max": 0,
         },
         task_ignore_result=True,
         task_serializer="json",

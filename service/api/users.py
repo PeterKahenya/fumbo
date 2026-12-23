@@ -14,7 +14,7 @@ from crud.users import (
 from dependencies import WorkDep, require_superuser
 from models import User
 from schema.users import NewUser, TemporaryPassword, UserChange, UserList, UserOut
-from security import new_temporary_password
+from security import hash_password_async, new_temporary_password
 
 router = APIRouter(prefix="/users", tags=["Users"], dependencies=[Depends(require_superuser)])
 
@@ -33,7 +33,7 @@ async def add_user(body: NewUser, work: WorkDep) -> TemporaryPassword:
     user = await create_user(
         work.session,
         email=body.email,
-        password=password,
+        password_hash=await hash_password_async(password),
         role=body.role,
         must_change_password=True,
     )

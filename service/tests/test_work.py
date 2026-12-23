@@ -4,6 +4,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from config import Settings
 from dependencies import WorkDep
@@ -84,6 +85,14 @@ async def test_a_broker_that_is_down_does_not_fail_the_request(
 
     assert response.status_code == 200
     assert postgresql.execute("SELECT id FROM management.notes").fetchall() == [(1,)]
+
+
+async def test_a_database_error_does_not_show_what_was_being_saved(app: FastAPI) -> None:
+    async with app.state.runtime.engine.connect() as connection:
+        with pytest.raises(DBAPIError) as caught:
+            await connection.execute(text("SELECT CAST(:value AS int)"), {"value": "a-secret"})
+
+    assert "[SQL parameters hidden" in str(caught.value)
 
 
 async def test_the_reader_connects_as_the_read_only_role(

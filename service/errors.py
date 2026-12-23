@@ -8,8 +8,6 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-_LOCATIONS = ("body", "query", "path", "header", "cookie")
-
 
 class ApiError(Exception):
     """An expected refusal.
@@ -43,6 +41,11 @@ class ApiError(Exception):
 def not_found(what: str) -> ApiError:
     """Build the 404 for something that doesn't exist, or that the caller may not know exists."""
     return ApiError(404, "not_found", f"{what} doesn't exist.")
+
+
+def not_signed_in() -> ApiError:
+    """Build the 401 for someone who isn't signed in, or whose session has ended."""
+    return ApiError(401, "not_signed_in", "Sign in to continue.")
 
 
 def invalid(fields: Mapping[str, str]) -> ApiError:
@@ -79,7 +82,8 @@ def add_error_handlers(app: FastAPI) -> None:
     async def _invalid(_: Request, error: RequestValidationError) -> JSONResponse:
         fields = {}
         for problem in error.errors():
-            location = [str(part) for part in problem["loc"] if part not in _LOCATIONS]
+            # The first part only says where the field was: the body, the query or the path.
+            location = [str(part) for part in problem["loc"][1:]]
             # Pydantic puts this in front of the messages of our own validators.
             fields[".".join(location)] = problem["msg"].removeprefix("Value error, ")
         return _respond(invalid(fields))

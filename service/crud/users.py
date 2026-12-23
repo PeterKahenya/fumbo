@@ -1,47 +1,45 @@
 """Reading and changing users (spec 2)."""
 
-import asyncio
 from collections.abc import Sequence
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-import security
-from errors import ApiError, not_found
+from errors import ApiError, not_found, not_signed_in
 from models import User
 from models.users import UserRole
+from security import hash_password_async
 
 
-async def authenticate(session: AsyncSession, email: str, password: str) -> User | None:
-    """Check an email and password, and note when the user signed in.
+async def get_user_by_email(session: AsyncSession, email: str) -> User | None:
+    """Return the user with an email, given in lower case."""
+    return await session.scalar(select(User).where(User.email == email))
 
-    It takes as long for an unknown email as for a wrong password.
 
-    Args:
-        session: The database session.
-        email: The email, in lower case.
-        password: The password as typed.
+async def record_sign_in(session: AsyncSession, user_id: UUID) -> None:
+    """Note that a user signed in now."""
+    await session.execute(update(User).where(User.id == user_id).values(last_login_at=func.now()))
 
-    Returns:
-        The user, or None if the pair is wrong or the user is deactivated.
+
+async def lock_session(session: AsyncSession, user: User) -> None:
+    """Lock a user before changing their password, and check nobody changed them meanwhile.
+
+    Raises:
+        ApiError: 401 if their session ended while waiting, for example by a reset.
     """
-    user = await session.scalar(select(User).where(User.email == email))
-    password_hash = security.UNKNOWN_USER_HASH if user is None else user.password_hash
-    matches = await asyncio.to_thread(security.verify_password, password, password_hash)
-    if user is None or not matches or not user.is_active:
-        return None
-    user.last_login_at = func.now()
-    await session.flush()
-    return user
+    version = user.session_version
+    await session.refresh(user, with_for_update=True)
+    if user.session_version != version or not user.is_active:
+        raise not_signed_in()
 
 
 async def create_user(
     session: AsyncSession,
     *,
     email: str,
-    password: str,
+    password_hash: str,
     role: UserRole,
     must_change_password: bool = False,
 ) -> User:
@@ -52,7 +50,7 @@ async def create_user(
     """
     user = User(
         email=email,
-        password_hash=await asyncio.to_thread(security.hash_password, password),
+        password_hash=password_hash,
         role=role,
         must_change_password=must_change_password,
     )
@@ -70,12 +68,12 @@ async def list_users(session: AsyncSession) -> Sequence[User]:
 
 
 async def get_changeable_user(session: AsyncSession, user_id: UUID) -> User:
-    """Lock and return a user the superuser may change, which is anyone but themselves.
+    """Return a user the superuser may change, which is anyone but themselves.
 
     Raises:
         ApiError: 404 if there's no such user, or 409 if it's the superuser.
     """
-    user = await session.get(User, user_id, with_for_update=True)
+    user = await session.get(User, user_id)
     if user is None:
         raise not_found("That user")
     if user.role == "superuser":
@@ -94,7 +92,7 @@ async def set_password(
         password: The new password.
         is_temporary: Whether they have to choose their own when they next sign in.
     """
-    user.password_hash = await asyncio.to_thread(security.hash_password, password)
+    user.password_hash = await hash_password_async(password)
     user.must_change_password = is_temporary
     end_sessions(user)
     await session.flush()

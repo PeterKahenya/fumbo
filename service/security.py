@@ -1,7 +1,9 @@
 """Passwords and session tokens (architecture §6.1)."""
 
+import asyncio
 import secrets
 import string
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
@@ -18,6 +20,9 @@ SESSION_LIFETIME = timedelta(hours=12)
 
 UNKNOWN_USER_HASH = "$2b$12$gR474YhCplfBr.my0Q8IBOjFBEbxrDHcwYm6E.ZeQwZrih.76j6Ym"
 """Checked when an email is unknown, so that it takes as long. Nobody knows its password."""
+
+MAX_PARALLEL_HASHES = 4  # so that a burst of sign-ins leaves the processor to everyone else
+_HASHING = ThreadPoolExecutor(MAX_PARALLEL_HASHES, thread_name_prefix="hashing")
 
 _ALGORITHM = "HS256"
 _LETTERS_AND_DIGITS = string.ascii_letters + string.digits
@@ -36,12 +41,25 @@ def verify_password(password: str, password_hash: str) -> bool:
 
     It is slow on purpose: call it in a thread from async code.
     """
-    typed = password.encode()
+    # A lone surrogate, which JSON can carry, becomes a "?".
+    typed = password.encode(errors="replace")
     if len(typed) > MAX_PASSWORD_BYTES or b"\0" in typed:
         # No stored password can be like this. Do the work anyway, so it takes as long.
         bcrypt.checkpw(b"", password_hash.encode())
         return False
     return bcrypt.checkpw(typed, password_hash.encode())
+
+
+async def hash_password_async(password: str) -> str:
+    """Hash a password without blocking other requests."""
+    return await asyncio.get_running_loop().run_in_executor(_HASHING, hash_password, password)
+
+
+async def verify_password_async(password: str, password_hash: str) -> bool:
+    """Check a password without blocking other requests."""
+    return await asyncio.get_running_loop().run_in_executor(
+        _HASHING, verify_password, password, password_hash
+    )
 
 
 def new_temporary_password() -> str:

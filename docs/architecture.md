@@ -1206,7 +1206,8 @@ Runs that are running or awaiting approval can't be rolled back; completed, fail
 - `PATCH /users/{id}` accepts only the `admin` and `explorer` roles, can't change the superuser, and can't deactivate the caller. `POST /users/{id}/password-reset` doesn't apply to the superuser, who changes their own password with `POST /auth/password`.
 - `cli.py bootstrap` creates the superuser from `SUPERUSER_EMAIL` and `SUPERUSER_PASSWORD` if none exists (assumption 1). It runs in the migrate step.
 - A password has at least 12 characters and at most 72 bytes, which is all bcrypt can use.
-- After 5 attempts in 15 minutes for one email and IP address, signing in answers 429 until the window passes. A Redis counter goes up before the password is checked, so parallel guesses can't slip through, and is cleared by a successful sign-in. Guessing the current password on `POST /auth/password` is limited in the same way.
+- After 5 attempts in 15 minutes for one email and IP address, signing in answers 429 until the window passes. A Redis counter goes up before the password is checked, so parallel guesses can't slip through, and is cleared by a successful sign-in. Guessing the current password on `POST /auth/password` is limited in the same way. Attempts aren't limited per address alone, and neither is self sign-up.
+- Signing in and up hold no database connection while bcrypt works, and at most 4 passwords are hashed at once in each process.
 - The address is the one uvicorn sees. Behind a proxy, set `FORWARDED_ALLOW_IPS` to the proxy's address, or everyone shares one.
 - A request body may hold at most 1 MB, because it is read before the caller is known. Uploads have their own limit.
 

@@ -1,5 +1,7 @@
 """Stand-ins for what the service doesn't own."""
 
+from kombu.exceptions import OperationalError
+
 
 class RecordingSender:
     """Records the Celery tasks the service would send."""
@@ -18,4 +20,4 @@ class BrokenSender:
 
     def send(self, name: str, *args: str) -> None:
         """Fail as Celery does when Redis is down."""
-        raise ConnectionError("The broker can't be reached.")
+        raise OperationalError("The broker can't be reached.")

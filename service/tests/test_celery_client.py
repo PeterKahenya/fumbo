@@ -1,11 +1,13 @@
 """The tasks the service sends reach the queues the agent's workers listen on."""
 
 import json
+import time
 import uuid
 from collections.abc import Iterator
 
 import pytest
 import redis
+from kombu.exceptions import OperationalError
 
 from celery_client import CelerySender, create_celery
 from tests.conftest import TEST_ENVIRONMENT
@@ -42,3 +44,13 @@ def test_each_task_goes_to_the_queue_the_agent_expects(
         [message] = client.lrange(f"{queue_prefix}{queue}", 0, -1)
     assert json.loads(message)["headers"]["task"] == task
     assert json.loads(message)["headers"]["argsrepr"] == "('0198-an-id',)"
+
+
+def test_a_broker_that_is_down_is_noticed_within_two_seconds() -> None:
+    sender = CelerySender(create_celery("redis://localhost:1/0"))
+    started = time.monotonic()
+
+    with pytest.raises(OperationalError):
+        sender.send("runs.dispatch", "0198-an-id")
+
+    assert time.monotonic() - started < 2

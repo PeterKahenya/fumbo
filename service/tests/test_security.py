@@ -29,7 +29,7 @@ def test_a_password_is_stored_as_a_salted_bcrypt_hash() -> None:
     assert not verify_password("correct horse batterz", first)
 
 
-@pytest.mark.parametrize("attempt", ["", "x" * 100, "é" * 40, "nul\0byte"])
+@pytest.mark.parametrize("attempt", ["", "x" * 100, "é" * 40, "nul\0byte", "\ud800"])
 def test_an_unusable_attempt_is_a_wrong_password_not_an_error(attempt: str) -> None:
     assert not verify_password(attempt, hash_password("correct horse battery"))
 
