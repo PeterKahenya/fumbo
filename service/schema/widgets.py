@@ -8,7 +8,15 @@ from collections.abc import Iterable
 from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, Field, TypeAdapter, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    Discriminator,
+    Field,
+    Tag,
+    TypeAdapter,
+    model_validator,
+)
 
 from schema.base import Body, Line, Prose, check_line
 
@@ -16,6 +24,8 @@ MAX_POINTS = 2_000  # what a chart can draw; more would only be slower
 MAX_SELECTED = 20
 MAX_FILTERS = 20
 MAX_LINES = 8  # there are eight colours for them
+MAX_SQL_CHARS = 10_000
+MAX_SQL_COLUMNS = 50
 
 type Aggregate = Literal["count", "sum", "avg", "min", "max"]
 type Bucket = Literal["day", "week", "month", "quarter", "year"]
@@ -82,6 +92,30 @@ class Query(Body):
         return self
 
 
+class SqlQuery(Body):
+    """A question that takes SQL to ask, such as one about several tables.
+
+    Only `utils/sql_queries.py` makes these. The SQL names tables and columns by ID.
+    """
+
+    sql: str = Field(min_length=1, max_length=2 * MAX_SQL_CHARS)  # IDs are longer than names
+    table_ids: list[UUID] = Field(max_length=MAX_SELECTED)
+    """The tables it reads."""
+    titles: list[Line | None] = Field(min_length=1, max_length=MAX_SQL_COLUMNS)
+    """What each column of the result is called; null for the name of the stored column."""
+
+
+def _kind_of_question(given: Any) -> str:
+    is_sql = "sql" in given if isinstance(given, dict) else isinstance(given, SqlQuery)
+    return "sql" if is_sql else "columns"
+
+
+type Question = Annotated[
+    Annotated[Query, Tag("columns")] | Annotated[SqlQuery, Tag("sql")],
+    Discriminator(_kind_of_question),
+]
+
+
 class ResultColumn(BaseModel):
     """What a column of a result holds and how it's written."""
 
@@ -100,13 +134,14 @@ class QueryResult(BaseModel):
     """Whether there were more rows than the limit."""
 
 
-def check_positions(query: Query, *positions: int) -> None:
+def check_positions(query: Query | SqlQuery, *positions: int) -> None:
     """Check that a query selects a column at each position.
 
     Raises:
         ValueError: If one is past the last.
     """
-    if any(position >= len(query.select) for position in positions):
+    width = len(query.titles if isinstance(query, SqlQuery) else query.select)
+    if any(position >= width for position in positions):
         raise ValueError("Choose from the columns that are selected.")
 
 
@@ -118,7 +153,7 @@ class ChartSpec(Body):
 
     kind: Literal["chart"]
     chart: ChartKind
-    query: Query
+    query: Question
     x: Position
     y: list[Position] = Field(min_length=1, max_length=MAX_LINES)
     """The figures. A heat map has one, which its colour shows."""
@@ -140,7 +175,7 @@ class StatSpec(Body):
     """One figure. With a time, it's the latest one, beside how it changed."""
 
     kind: Literal["stat"]
-    query: Query
+    query: Question
     value: Position
     time: Position | None = None
     context: Prose = ""
@@ -156,7 +191,7 @@ class TableSpec(Body):
     """The rows of a query."""
 
     kind: Literal["table"]
-    query: Query
+    query: Question
 
 
 class RawRowsSpec(Body):
@@ -187,7 +222,7 @@ class WidgetDraft(Body):
     spec: WidgetSpec
 
 
-def query_of(spec: WidgetSpec) -> Query | None:
+def query_of(spec: WidgetSpec) -> Query | SqlQuery | None:
     """Return the query behind a widget, if it has one."""
     return spec.query if isinstance(spec, ChartSpec | StatSpec | TableSpec) else None
 
@@ -197,6 +232,8 @@ def tables_of(spec: WidgetSpec) -> set[UUID]:
     if isinstance(spec, RawRowsSpec):
         return {spec.table_id}
     query = query_of(spec)
+    if isinstance(query, SqlQuery):
+        return set(query.table_ids)
     return {query.table_id} if query else set()
 
 

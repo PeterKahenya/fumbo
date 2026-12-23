@@ -61,7 +61,7 @@ from crud.schema_description import SYSTEM_COLUMNS, load_schema
 from runtime import Work
 from schema.description import ColumnSchema, TableSchema
 from schema.operations import sql_type_family
-from utils import SqlCheckError, check_sql
+from sql_guard import SqlCheckError, check_sql
 
 MAX_TARGET_ROWS = 10_000  # an update or delete bigger than this must be narrowed
 PREVIEW_SAMPLE_ROWS = 20

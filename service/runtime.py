@@ -5,7 +5,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from kombu.exceptions import OperationalError
 from langchain_core.language_models import BaseChatModel
@@ -18,6 +18,7 @@ from utils.live import LiveRuns
 logger = logging.getLogger(__name__)
 
 
+@runtime_checkable  # LangChain checks what tools are given, and this is part of it
 class Sender(Protocol):
     """Sends a task to the agent's workers."""
 

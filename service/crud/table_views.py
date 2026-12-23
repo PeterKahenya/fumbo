@@ -21,7 +21,7 @@ from assistant.layout import (
     suggest_layout,
 )
 from crud.access import AllowedTables, every_table, require_table
-from crud.catalogue import count_rows, read_columns, read_related
+from crud.catalogue import count_rows, read_all_columns, read_columns, read_related
 from crud.dashboards import add_widgets
 from errors import ApiError
 from models import Dashboard, DataTable, Rollback, SchemaChange, User
@@ -197,7 +197,7 @@ async def _usable(
     tables = await every_table(session)
     hidden = [table.title.lower() for id, table in tables.items() if id not in allowed]
     read = set[UUID]().union(*(tables_of(draft.spec) for draft in drafts)) & allowed.keys()
-    described = {id: (allowed[id], await read_columns(session, id)) for id in read}
+    described = await read_all_columns(session, [allowed[id] for id in read])
     usable = []
     for draft in drafts:
         try:

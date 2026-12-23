@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from main import app as the_service
-from seed import SUPERUSER, World
+from seed import EXPLORER, GRANTED_EXPLORER, SUPERUSER, World
 from tests.conftest import Connection
 from tests.doubles import ListeningModel, turn
 from tests.factories import insert_row
@@ -83,6 +83,22 @@ def _query(world: World) -> list[dict[str, Any]]:
     ]
 
 
+CONVERSATIONS = {
+    person: {
+        "conversation": UUID(f"0198c5a0-0000-7000-8000-0000000c000{n}"),
+        "message": UUID(f"0198c5a0-0000-7000-8000-0000000e000{n}"),
+    }
+    for n, person in enumerate((EXPLORER, GRANTED_EXPLORER))
+}
+"""The same conversation for each of them, as if both could see the hidden table once."""
+OWED = "SELECT holder, amount_outstanding FROM domestic_debt"
+
+
+def _conversations(path: str, **more: Any) -> Calls:
+    """Call a route for each explorer's conversation. Only their own is found."""
+    return lambda _: [{"url": path.format(**ids), **more} for ids in CONVERSATIONS.values()]
+
+
 # Routes for everyone that return nothing extracted.
 WITHOUT_DATA = {
     "GET /api/auth/me",
@@ -91,6 +107,11 @@ WITHOUT_DATA = {
     # Only the titles of dashboards, which people choose. A table's view that is hidden is
     # left out, which has its own test.
     "GET /api/dashboards",
+    # Only their own questions.
+    "GET /api/conversations",
+    "POST /api/conversations",
+    # Only the IDs of what was made. Pinning what is hidden has its own test.
+    "POST /api/messages/{message_id}/parts/{index}/pin",
     # Changes to one's own dashboards answer with what `GET` does.
     "POST /api/dashboards",
     "PATCH /api/dashboards/{dashboard_id}",
@@ -112,6 +133,15 @@ CALLS: dict[str, Calls] = {
     "GET /api/dashboards/{dashboard_id}/widgets/{widget_id}/data": _widgets(
         "/api/dashboards/{dashboard_id}/widgets/{widget_id}/data"
     ),
+    "GET /api/conversations/{conversation_id}": _conversations("/api/conversations/{conversation}"),
+    "POST /api/conversations/{conversation_id}/messages": _conversations(
+        "/api/conversations/{conversation}/messages", json={"text": "Who is owed the most?"}
+    ),
+    "GET /api/messages/{message_id}/parts/{index}/data": lambda _: [
+        {"url": f"/api/messages/{ids['message']}/parts/{index}/data"}
+        for ids in CONVERSATIONS.values()
+        for index in (1, 2)
+    ],
     "GET /api/home": lambda _: [{"url": "/api/home"}],
     "GET /api/search": lambda _: [
         {"url": "/api/search", "params": {"q": q}} for q in ("domestic", "holder", "currencies")
@@ -164,6 +194,40 @@ def _shared_dashboard(postgresql: Connection, world: World) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _conversations_about_it(postgresql: Connection, world: World) -> None:
+    """Give each explorer an answer that draws on the hidden table, and on another."""
+    debt, currencies = world.tables["domestic_debt"], world.tables["currencies"]
+    parts: list[tuple[UUID, dict[str, Any]]] = [
+        (debt.id, {"kind": "text", "text": "Pension funds are owed the most."})
+    ]
+    for table, columns in ((debt, ("holder", "amount_outstanding")), (currencies, ("code",))):
+        selected = ", ".join(f'"t"."{table.columns[name]}" AS "{name}"' for name in columns)
+        query = {
+            "sql": f'SELECT {selected} FROM "data"."{table.id}" AS "t"',
+            "table_ids": [str(table.id)],
+            "titles": [None] * len(columns),
+        }
+        spec = {"kind": "table", "query": query}
+        parts.append((table.id, {"kind": "table", "title": "What there is", "spec": spec}))
+    for person, ids in CONVERSATIONS.items():
+        conversation = {"id": ids["conversation"], "user_id": world.people[person], "title": "Hi"}
+        insert_row(postgresql, "conversations", conversation)
+        message = {
+            "id": ids["message"],
+            "conversation_id": ids["conversation"],
+            "role": "assistant",
+            "parts": [part for _, part in parts],
+        }
+        insert_row(postgresql, "messages", message)
+        for index, (table_id, _) in enumerate(parts):
+            postgresql.execute(
+                "INSERT INTO management.message_tables VALUES (%s, %s, %s)",
+                [ids["message"], index, table_id],
+            )
+    postgresql.commit()
+
+
+@pytest.fixture(autouse=True)
 def _indiscreet_model(assistant: ListeningModel, world: World) -> None:
     """Have the model bring up the hidden table wherever it can."""
     assistant.says(
@@ -187,7 +251,10 @@ def _indiscreet_model(assistant: ListeningModel, world: World) -> None:
                     ]
                 },
             ),
-        )
+        ),
+        # For a question, as the conversation already has one answer.
+        turn("", ("run_query", {"sql": OWED})),
+        turn("", ("Answer", {"parts": [{"kind": "table", "title": "Owed", "sql": OWED}]})),
     )
 
 

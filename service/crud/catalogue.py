@@ -172,6 +172,20 @@ async def read_columns(session: AsyncSession, table_id: UUID) -> list[DataColumn
     )
 
 
+async def read_all_columns(
+    session: AsyncSession, tables: Iterable[DataTable]
+) -> dict[UUID, tuple[DataTable, list[DataColumn]]]:
+    """Return tables by ID, each with its columns in order."""
+    described: dict[UUID, tuple[DataTable, list[DataColumn]]] = {t.id: (t, []) for t in tables}
+    for column in await session.scalars(
+        select(DataColumn)
+        .where(DataColumn.table_id.in_(described), DataColumn.removed_at.is_(None))
+        .order_by(DataColumn.ordinal)
+    ):
+        described[column.table_id][1].append(column)
+    return described
+
+
 async def describe_columns(
     session: AsyncSession, allowed: AllowedTables, columns: Sequence[DataColumn]
 ) -> list[ColumnOut]:

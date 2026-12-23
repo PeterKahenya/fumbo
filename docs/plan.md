@@ -159,7 +159,7 @@ These are test-only additions to the stack in §2, confirmed in F0:
 
 ### 2.9 Coverage and speed
 
-- CI fails below 85% line coverage for each Python application and for `web/lib`, and below 95% for the modules that enforce safety: `agent/crud/ddl.py`, `agent/utils.py`, `agent/sources/fetch.py`, `agent/graph/middleware.py`, `service/utils/sql_guard.py` and `service/dependencies.py`.
+- CI fails below 85% line coverage for each Python application and for `web/lib`, and below 95% for the modules that enforce safety: `agent/crud/ddl.py`, `agent/sql_guard.py`, `agent/utils.py`, `agent/sources/fetch.py`, `agent/graph/middleware.py`, `service/sql_guard.py`, `service/utils/sql_queries.py` and `service/dependencies.py`.
 - Fast by default: a pure unit test takes well under a second, and each application's suite runs in under 3 minutes in CI with xdist. Tests that convert real PDFs with docling are marked `slow` and run in their own CI step, with docling's models cached.
 
 ---

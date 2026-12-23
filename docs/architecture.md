@@ -215,28 +215,34 @@ service/
 ├── models/              # SQLAlchemy ORM models: the single definition of the management schema
 │   ├── base.py          # DeclarativeBase with schema="management", naming conventions
 │   ├── users.py  settings.py  tasks.py  runs.py  approvals.py
-│   ├── access.py  schema_description.py  journal.py  dashboards.py  assistant.py  notifications.py
+│   ├── access.py  schema_description.py  journal.py  dashboards.py  conversations.py  notifications.py
 ├── schema/              # Pydantic request/response models, same split as models/
-│   └── widgets.py       # widget and answer-part specs (mirrored by web/lib/types/widgets.ts)
+│   ├── widgets.py       # widget specs (mirrored by web/lib/types/widgets.ts)
+│   └── conversations.py # the parts of an answer
 ├── crud/                # database access functions, same split as models/
 ├── api/                 # APIRouters, thin: validate → crud → respond
 │   ├── auth.py  users.py  settings.py  files.py  tasks.py  runs.py  approvals.py
-│   ├── catalogue.py  data.py  access.py  dashboards.py  assistant.py  notifications.py  health.py
-│   ├── home.py  search.py
+│   ├── catalogue.py  data.py  access.py  dashboards.py  conversations.py  notifications.py  health.py
+│   ├── home.py          # Home and search
 ├── assistant/           # the read-only AI assistant and the starting-layout generator (§6.5)
-│   ├── agent.py  tools.py  layout.py
+│   ├── answer.py        # one question → the agent, its limits, and its words as they arrive
+│   ├── tools.py         # list_tables, describe_table, run_query
+│   ├── parts.py         # what the model answers → parts that can be shown
+│   ├── layout.py        # starting layouts
+│   ├── untrusted.py     # marks what came from documents as data
 │   └── prompts/
 ├── utils/
 │   ├── files.py         # the shared file storage: safe names and paths, streamed uploads
 │   ├── schedule.py      # when a recurring task runs next
-│   ├── attempts.py      # counts sign-in attempts in Redis
+│   ├── attempts.py      # counts sign-in attempts and questions in Redis
 │   ├── live.py          # one Redis subscription per process, shared by everyone who follows a run
 │   ├── run_stream.py    # a run's log, then its live events
 │   ├── sse.py           # server-sent events
 │   ├── reader.py        # queries on extracted data, as the read-only role
-│   ├── sql_guard.py     # the SQL check (§6.3): one SELECT, allowed tables and functions
+│   ├── sql_queries.py   # SQL that is kept: names ↔ IDs, checked again for each reader
 │   ├── query_builder.py # widget query spec → SQLAlchemy Core
 │   └── pagination.py
+├── sql_guard.py         # the SQL check (§6.3); the agent has the same file
 ├── alembic/             # migrations for the management schema only
 ├── alembic.ini
 ├── evals/               # agreed sample questions and expected answers (spec prerequisite 6)
@@ -310,7 +316,8 @@ agent/
 │   ├── snapshot.py      # content-addressed snapshots of everything a run reads, and their converted sections
 │   ├── load.py          # a run's source: read, snapshot, convert, record; is it unchanged?
 │   └── wrap.py          # wraps source text in the run's own tag and escapes look-alikes
-├── utils.py             # identifier checks and quoting, the SQL check (§6.3), hashing
+├── sql_guard.py         # the SQL check (§6.3); the service has the same file
+├── utils.py             # makes text from models and documents fit to store
 ├── evals/               # agreed sample sources and expected results (spec prerequisite 6)
 ├── tests/
 ├── pyproject.toml  uv.lock  Dockerfile
@@ -738,7 +745,7 @@ erDiagram
     conversations {
         uuid id PK
         uuid user_id FK
-        text title
+        text title "the first question"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -746,7 +753,7 @@ erDiagram
         uuid id PK
         uuid conversation_id FK
         message_role role "user or assistant"
-        jsonb parts "text, chart, table and ui parts"
+        jsonb parts "text, chart, table, ui, notice, follow_ups and trace"
         timestamptz created_at
     }
     message_tables {
@@ -1242,7 +1249,7 @@ All routes are under `/api`. OpenAPI docs are at `/api/docs`.
 | Data | `GET /data/{table_id}/rows?after=&limit=`, `POST /data/query`, `GET /data/{table_id}/rows/{row_id}/provenance?column_id=` | everyone, filtered by access |
 | Access | `GET /access` (explorers and their grants), `GET, PUT /access/{user_id}` (table IDs) | admin |
 | Dashboards | `GET, POST /dashboards`, `GET, PATCH, DELETE /dashboards/{id}`, `POST, PATCH, DELETE /dashboards/{id}/widgets[/{wid}]`, `GET /dashboards/{id}/widgets/{wid}/data?time_range=`, `POST /dashboards/{id}/publish` and `/unpublish` (admin) | everyone, by ownership |
-| Assistant | `GET, POST /conversations`, `GET /conversations/{id}`, `POST /conversations/{id}/messages` (SSE), `POST /messages/{id}/parts/{n}/pin` | everyone, by ownership |
+| Assistant | `GET, POST /conversations`, `GET /conversations/{id}`, `POST /conversations/{id}/messages` (SSE), `GET /messages/{id}/parts/{n}/data`, `POST /messages/{id}/parts/{n}/pin` | everyone, by ownership |
 | Notifications | `GET /notifications`, `GET /notifications/unread-count`, `POST /notifications/{id}/read` | admin |
 | Health | `GET /health` (liveness), `GET /ready` (database and Redis) | anyone |
 
@@ -1312,6 +1319,7 @@ What runs is the SQL regenerated from the parsed tree, with every table written 
   The kinds are `chart` (line, area, bar, scatter or heatmap), `stat`, `table`, `raw_rows` and `text`. Axes and ordering name a selected column by its position. When a selected column is a figure, rows are grouped by the others. `service/tests/fixtures/widget_specs.json` holds specs that both sides must accept or refuse.
 
 - `POST /data/query` checks the query against the schema description and access, compiles it with SQLAlchemy Core (allowed aggregates: count, sum, avg, min, max, plus time bucketing), and runs it on the reader engine with a 10 s statement timeout and a limit of 2,000 points. Times are grouped by East Africa Time. Charts always get aggregated data, never every row.
+- **SQL.** A question about several tables takes SQL, so the `query` of a chart or table can also be `{"sql", "table_ids", "titles"}` (§6.5). It says itself which dates it covers, so the dashboard's time range doesn't apply to it.
 - Raw rows are paged by keyset on `_row_id`, at most 200 per page.
 - **Starting layout.** The first time a user opens `/visualize/[tableId]`, the service uses `data_tables.suggested_layout`. If there isn't one, or the table's structure has changed since `suggested_layout_at`, it generates one. The LLM gets the table's and related tables' descriptions, column types and row counts, plus a few sample rows from the table itself only, so a widget can't carry values from a related table the viewer can't see. It has 45 s to return widgets, by name. Those that can't be drawn are left out. If none is left, simple rules pick the charts instead, for that user only: a date and a number make a line chart, a category and a number a bar chart, two numbers a scatter plot, the latest value a stat, and there is always a raw-rows table. The layout is filtered to the user's allowed tables, which also leaves out a chart whose title names a hidden one, and saved as their personal dashboard for that table, which they can then rearrange. Viewers who open the same table at once wait for one answer (a Redis lock), and no database connection is held meanwhile.
 - Layout edits are saved as they happen (debounced), so they are still there at the next login. Admins publish shared dashboards, which everyone sees, filtered by access.
@@ -1345,9 +1353,13 @@ sequenceDiagram
 ```
 
 - Built with `create_agent`, using the tools `list_tables`, `describe_table` and `run_query`, and a `response_format` that makes the final answer a list of typed parts. The model is `ASSISTANT_MODEL`.
+- **What an answer is made of.** `text`, `chart`, `table`, `ui` (below), `notice` (what Fumbo says about its own answer), `follow_ups` and `trace` ("Looked in Treasury bill auctions", "Read 27 rows"). The model's own format is looser than this, so one bad part becomes a notice and doesn't cost the rest. Every chart and table is run once before it's saved, which shows that it can be drawn.
+- **The stream.** JSON events with a `type`: `token` (more words), `trace` (a line of it), then each finished `part`, which replace the words. The last event is called `end` and has the answer's `message_id`. A comment every 15 s keeps the connection open. An answer nobody waits for any more is given up, and the question stays without one.
 - **It can't change data or reach other tables**: it connects as `fumbo_reader` in a read-only transaction, and the SQL check (§6.3) rejects anything but a single `SELECT` on allowed tables using allowed functions. The check runs again every time a pinned part is shown, using the viewer's own access.
-- Chart and table parts carry a query, either structured or checked SQL, rather than baked-in numbers. That way pinning is just copying the part into a widget, and the data always reflects the viewer's access. SQL parts are stored with the IDs of every table and column they use, and sqlglot rewrites the identifiers to the current names before the check, so pinned answers also survive renames.
-- **Limits.** Each user can ask at most 20 questions per 10 minutes (a Redis counter). An answer may make at most 10 tool calls within a fixed token budget, each query returns at most 1,000 rows to the model, and each tool call uses its own short database session.
+- Chart and table parts carry a query, either structured or checked SQL, rather than baked-in numbers. That way pinning is just copying the part into a widget, and the data always reflects the viewer's access. The assistant's are always SQL. They are stored with the IDs of every table and column they use, and sqlglot rewrites the identifiers to the current names before the check, so pinned answers also survive renames. To do that, every column has to be traced to its table. So `utils/sql_queries.py` allows only the columns in the schema description: never the system columns, whole rows, `NATURAL` joins or renamed table columns. It also refuses queries that would grow without end when they are written out.
+- **What stays hidden.** `message_tables` records which tables each part draws on. For a chart or table, those are the ones its SQL reads. Words and figures count as drawing on everything the answer read, and on everything drawn on by the earlier answers it was reminded of. A part is left out as soon as its reader loses one of those tables, on screen and in what the model is reminded of.
+- **Days** in the assistant's SQL start when they do in East Africa Time. A column of times that are all midnight is shown as dates, because PostgreSQL gives weeks and months that way.
+- **Limits.** Each user can ask at most 20 questions per 10 minutes (a Redis counter). An answer may make at most 10 tool calls within 300,000 tokens and three minutes, and past that it ends with a plain notice. The model is reminded of the last 10 messages, each query returns at most 1,000 rows to the model, and each tool call uses its own short database session.
 - **Untrusted text.** Table descriptions and query results come from extracted sources, so they reach the model marked as data. Answers are rendered so they can't send data anywhere: react-markdown with raw HTML off, no images, and links shown as plain text. The Content-Security-Policy backs this up (§7.3).
 - `ui` parts name a component from a fixed set (`MetricCard`, `Comparison`, `Timeline`, `KeyValueList`, `Callout`, plus `Chart` and `DataTable`) with props that are validated. A part that fails validation is replaced with a short text notice.
 

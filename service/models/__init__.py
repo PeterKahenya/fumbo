@@ -3,6 +3,7 @@
 from models.access import TableGrant
 from models.approvals import Approval, Operation
 from models.base import Base
+from models.conversations import Conversation, Message, MessageTable
 from models.dashboards import Dashboard, Widget, WidgetTable
 from models.journal import RowChange, SchemaChange
 from models.notifications import Notification
@@ -15,10 +16,13 @@ from models.users import User
 __all__ = [
     "Approval",
     "Base",
+    "Conversation",
     "Dashboard",
     "DataColumn",
     "DataTable",
     "File",
+    "Message",
+    "MessageTable",
     "Notification",
     "Operation",
     "Rollback",

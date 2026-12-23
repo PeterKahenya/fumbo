@@ -13,6 +13,7 @@ from api import (
     approvals,
     auth,
     catalogue,
+    conversations,
     dashboards,
     data,
     files,
@@ -109,6 +110,7 @@ def create_app(
         catalogue,
         data,
         dashboards,
+        conversations,
         home,
         notifications,
     ):

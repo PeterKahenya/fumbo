@@ -22,10 +22,10 @@ from crud.rows import (
     search_rows,
 )
 from runtime import Runtime, unit_of_work
+from sql_guard import CheckedSql
 from tests.conftest import ConnectAs, Connection
 from tests.factories import insert_run, insert_task
 from tests.structure_helpers import apply, create_example_tables
-from utils import CheckedSql
 
 SECTIONS = [
     SourceSection(index=1, title="Exchange rates", pages=[2]),
@@ -496,7 +496,7 @@ def test_query_data_runs_as_the_reader_role(
     runtime: Runtime, run_id: UUID, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import crud.rows
-    from utils import check_sql
+    from sql_guard import check_sql
 
     checked = check_sql("SELECT 1 AS x", set())
     monkeypatch.setattr(

@@ -1,7 +1,8 @@
 """Raw rows of extracted tables (spec 13)."""
 
 from collections.abc import Sequence
-from datetime import date
+from dataclasses import dataclass
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -10,14 +11,15 @@ from sqlalchemy import ColumnElement, Row, TableClause, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from crud.access import AllowedTables, require_table
-from crud.catalogue import describe_columns, read_columns
+from crud.catalogue import describe_columns, read_all_columns, read_columns
 from models import DataColumn, Operation
 from runtime import Runtime
 from schema.data import DataRow, RowPage, StoredRows
-from schema.widgets import Query, QueryResult
+from schema.widgets import MAX_POINTS, Query, QueryResult, SqlQuery
 from utils.pagination import cut_page
 from utils.query_builder import build_query
-from utils.reader import data_table, read_data
+from utils.reader import data_table, read_data, read_sql
+from utils.sql_queries import prepare_sql
 
 MAX_TABLES_PER_RUN = 10  # of what a run stored, the tables it wrote to last
 
@@ -91,6 +93,72 @@ async def answer_query(
         rows=[[plain_number(value) for value in row] for row in page],
         is_cut_short=is_cut_short,
     )
+
+
+@dataclass(frozen=True)
+class SqlAnswer:
+    """The answer to a question asked in SQL."""
+
+    names: list[str]
+    """What the SQL calls each column."""
+    result: QueryResult
+
+
+# The kinds that `DataColumn` has, for PostgreSQL's own numbers of its types.
+_KINDS: dict[int, tuple[str, str | None]] = {
+    16: ("boolean", None),
+    20: ("integer", None),
+    21: ("integer", None),
+    23: ("integer", None),
+    114: ("object", None),
+    700: ("number", None),
+    701: ("number", None),
+    1082: ("string", "date"),
+    1083: ("string", "time"),
+    1114: ("string", "date-time"),
+    1184: ("string", "date-time"),
+    1700: ("number", None),
+    2950: ("string", "uuid"),
+    3802: ("object", None),
+}
+
+
+async def answer_sql(
+    session: AsyncSession,
+    runtime: Runtime,
+    allowed: AllowedTables,
+    kept: SqlQuery,
+    *,
+    limit: int = MAX_POINTS,
+) -> SqlAnswer:
+    """Return what kept SQL gives now, for a reader.
+
+    A time that is always midnight is shown as a date, as weeks and months come that way.
+
+    Args:
+        session: The database session.
+        runtime: The service's runtime.
+        allowed: The tables the reader may see.
+        kept: The SQL.
+        limit: The most rows to return.
+
+    Raises:
+        ApiError: 404 if it reads a table they may not see. 422 if it can't run any more, or
+            takes too long.
+    """
+    tables = [require_table(allowed, table_id) for table_id in kept.table_ids]
+    prepared = prepare_sql(kept, await read_all_columns(session, tables))
+    found = await read_sql(runtime, prepared.sql, limit)
+    rows = [[plain_number(value) for value in row] for row in found.rows]
+    for position, (column, type) in enumerate(zip(prepared.columns, found.types, strict=True)):
+        column.type, column.format = _KINDS.get(type, ("string", None))
+        moments = [row[position] for row in rows if row[position] is not None]
+        if moments and all(isinstance(m, datetime) and m.time() == time() for m in moments):
+            column.format = "date"
+            for row in rows:
+                row[position] = row[position] and row[position].date()
+    result = QueryResult(columns=prepared.columns, rows=rows, is_cut_short=found.has_more)
+    return SqlAnswer(prepared.names, result)
 
 
 def plain_number(value: Any) -> Any:

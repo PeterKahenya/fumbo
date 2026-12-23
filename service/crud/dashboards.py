@@ -9,8 +9,8 @@ from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from crud.access import AllowedTables, require_table
-from crud.catalogue import read_columns
-from crud.data import answer_query
+from crud.catalogue import read_all_columns
+from crud.data import answer_query, answer_sql
 from dependencies import has_role
 from errors import ApiError, invalid, not_found
 from models import Dashboard, SystemSettings, User, Widget, WidgetTable
@@ -28,6 +28,7 @@ from schema.widgets import (
     WIDGET_SPECS,
     Place,
     QueryResult,
+    SqlQuery,
     WidgetDraft,
     WidgetSpec,
     arrange,
@@ -182,6 +183,26 @@ async def create_dashboard(
     return dashboard
 
 
+async def get_default(session: AsyncSession, user: User, allowed: AllowedTables) -> Dashboard:
+    """Return the dashboard a user's pinned answers go to, locked. The first pin makes it.
+
+    If it's their view of a table they can't see any more, they get a new one.
+    """
+    # Two pins at once would each make one. This lets other rows go on referring to the user.
+    await session.get(User, user.id, with_for_update={"key_share": True}, populate_existing=True)
+    dashboard = await session.scalar(
+        select(Dashboard)
+        .where(Dashboard.owner_id == user.id, Dashboard.is_default)
+        .with_for_update()
+    )
+    if dashboard is not None:
+        if dashboard.data_table_id is None or dashboard.data_table_id in allowed:
+            return dashboard
+        dashboard.is_default = False
+        await session.flush()
+    return await create_dashboard(session, user, "My dashboard", is_default=True)
+
+
 async def change_dashboard(
     session: AsyncSession, allowed: AllowedTables, dashboard: Dashboard, change: DashboardChange
 ) -> None:
@@ -257,9 +278,8 @@ async def check_widget(session: AsyncSession, allowed: AllowedTables, spec: Widg
     Raises:
         ApiError: 404 if it reads another table, or 422 if it doesn't fit the table.
     """
-    tables = {table_id: require_table(allowed, table_id) for table_id in tables_of(spec)}
-    described = {id: (table, await read_columns(session, id)) for id, table in tables.items()}
-    check_spec(spec, described)
+    tables = [require_table(allowed, table_id) for table_id in tables_of(spec)]
+    check_spec(spec, await read_all_columns(session, tables))
 
 
 async def add_widget(
@@ -356,7 +376,7 @@ async def read_widget_data(
         runtime: The service's runtime.
         allowed: The tables the reader may see.
         widget: The widget.
-        range: How far back to look, for a table that has dates.
+        range: How far back to look, for a table that has dates. SQL says that itself.
 
     Raises:
         ApiError: 422 if the widget has no query, or its query no longer fits its table.
@@ -364,6 +384,8 @@ async def read_widget_data(
     query = query_of(WIDGET_SPECS.validate_python(widget.spec))
     if query is None:
         raise ApiError(422, "no_query", "This has no figures of its own.")
+    if isinstance(query, SqlQuery):
+        return (await answer_sql(session, runtime, allowed, query)).result
     return await answer_query(session, runtime, allowed, query, since=start_of(range))
 
 

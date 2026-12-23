@@ -44,11 +44,13 @@ from schema.widgets import (
     Query,
     ResultColumn,
     Selected,
+    SqlQuery,
     WidgetSpec,
     query_of,
     tables_of,
 )
 from utils.clock import LOCAL_TIMEZONE
+from utils.sql_queries import DescribedTables, prepare_sql
 
 MAX_LISTED_VALUES = 200
 
@@ -129,9 +131,7 @@ def build_query(
     return BuiltQuery(statement, [builder.describe(s) for s in query.select], query.limit)
 
 
-def check_spec(
-    spec: WidgetSpec, described: Mapping[UUID, tuple[DataTable, Sequence[DataColumn]]]
-) -> None:
+def check_spec(spec: WidgetSpec, described: DescribedTables) -> None:
     """Check that a widget can be drawn from the tables as they are now.
 
     Args:
@@ -147,6 +147,9 @@ def check_spec(
             raise not_found("That table")
     query = query_of(spec)
     if query is None:
+        return
+    if isinstance(query, SqlQuery):
+        prepare_sql(query, described)  # whether its figures are numbers is known once it runs
         return
     built = build_query(*described[query.table_id], query)
     figures = spec.y if isinstance(spec, ChartSpec) else []

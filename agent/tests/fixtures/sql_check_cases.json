@@ -8,6 +8,8 @@
     {"sql": "SELECT currency, rate, lag(rate) OVER (PARTITION BY currency ORDER BY day) FROM rates", "tables": ["rates"]},
     {"sql": "SELECT date_trunc('month', day), round(avg(rate), 2), count(*) FROM rates GROUP BY 1 ORDER BY 1", "tables": ["rates"]},
     {"sql": "SELECT lower(currency), coalesce(rate, 0), extract(year FROM day), rate::numeric(12,2) FROM rates", "tables": ["rates"]},
+    {"sql": "SELECT CASE WHEN rate > 1 THEN 'high' ELSE 'low' END FROM rates WHERE currency = ANY(ARRAY['USD', 'EUR'])", "tables": ["rates"]},
+    {"sql": "SELECT name FROM currencies c WHERE EXISTS (SELECT 1 FROM rates WHERE currency = c.code)", "tables": ["currencies", "rates"]},
     {"sql": "SELECT currency FROM rates UNION SELECT code FROM currencies", "tables": ["currencies", "rates"]},
     {"sql": "SELECT * FROM (SELECT currency FROM rates) AS sub", "tables": ["rates"]},
     {"sql": "WITH rates AS (SELECT * FROM rates) SELECT * FROM rates", "runs": "WITH rates AS (SELECT * FROM data.rates) SELECT * FROM rates", "tables": ["rates"]},
@@ -15,6 +17,7 @@
     {"sql": "SELECT * FROM rates WHERE day > current_date - 30 AND currency IN (SELECT code FROM currencies)", "tables": ["currencies", "rates"]}
   ],
   "refused": [
+    {"sql": "SELECT code FROM currencies WHERE EXISTS (SELECT 1 FROM pg_stats)", "reason": "pg_stats"},
     {"sql": "SELECT 1; SELECT 2", "reason": "one statement"},
     {"sql": "INSERT INTO rates (currency) VALUES ('USD')", "reason": "only SELECT"},
     {"sql": "UPDATE rates SET rate = 0", "reason": "only SELECT"},

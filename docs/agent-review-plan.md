@@ -27,7 +27,7 @@ If time is short, read in this order. The first four are where a mistake would l
 | 2 | `crud/operations.py`, `tools/calls.py`, `graph/middleware.py` | They enforce approvals and make sure a write happens once |
 | 3 | `crud/ddl.py`, `crud/structure.py`, `crud/rows.py` | They change the stored data |
 | 4 | `crud/rollback_plan.py`, `crud/rollback.py`, `tasks/rollback.py` | The hardest logic, and it deletes data |
-| 5 | `utils.py`, `sources/fetch.py`, `sources/wrap.py` | They handle untrusted SQL, addresses and text |
+| 5 | `sql_guard.py`, `sources/fetch.py`, `sources/wrap.py` | They handle untrusted SQL, addresses and text |
 | 6 | `tasks/runs.py`, `tasks/sweep.py`, `graph/agent.py` | The life of a run, and recovery |
 | 7 | `graph/prompts/extraction.md` | Decides extraction quality, which the tests can't judge |
 | 8 | Everything else | Smaller, and easier to fix later |
@@ -65,7 +65,7 @@ cd agent && make check
 | Agent | `graph/`, `tools/` | The model loop, its middleware, and thin tools |
 | Data | `crud/`, `schema/` | All SQL and every rule about the data |
 | Sources | `sources/` | Fetching, keeping, converting and wrapping what is read |
-| Shared | `runtime.py`, `config.py`, `database.py`, `mail.py`, `logs.py`, `shutdown.py`, `utils.py` | Settings, connections and transactions |
+| Shared | `runtime.py`, `config.py`, `database.py`, `mail.py`, `logs.py`, `shutdown.py`, `sql_guard.py`, `utils.py` | Settings, connections and transactions |
 
 **Starting point: the old prototype.** The JSON Patch operations, the DDL translator's type and key rules, and the prompt's modelling rules were carried over and adapted. These parts were designed again:
 
@@ -93,7 +93,7 @@ A break in any of these is a serious bug, so they make a good checklist.
 | 7 | Every value leads back to a run and a source section | System columns, and `row_changes` | `test_a_values_run_is_the_inserting_run_until_a_later_update_changes_it` |
 | 8 | One active run per task | `dispatch_task` in `tasks/runs.py` | `test_two_dispatches_at_the_same_moment_send_one_run` |
 | 9 | Events and messages go out only after the commit | `unit_of_work` in `runtime.py` | `test_an_event_whose_transaction_rolls_back_is_neither_stored_nor_published` |
-| 10 | SQL written by the model only reads, and only from `data` | `check_sql` in `utils.py`, and the reader role | `test_sql_check.py`, `test_database_roles.py` |
+| 10 | SQL written by the model only reads, and only from `data` | `check_sql` in `sql_guard.py`, and the reader role | `test_sql_check.py`, `test_database_roles.py` |
 | 11 | A rollback does everything it planned, or nothing | `apply_rollback` in `crud/rollback.py` | `test_a_failure_halfway_changes_nothing` |
 
 ## 4. The phases
@@ -190,7 +190,7 @@ Each phase was meant to go: write the tests from the build plan's list, see them
 1. `insert_rows` in `crud/rows.py` checks every row first, inserts new keys, counts duplicates, and returns differing values as possible revisions.
 2. `preview_update` and `preview_delete` freeze the matching rows with a hash of each. `apply_update` and `apply_delete` touch only those.
 3. Before-images go to `row_changes`.
-4. `check_sql` in `utils.py` parses the model's SQL, checks it and writes it out again. The reader role then runs it, read-only and with a time limit.
+4. `check_sql` in `sql_guard.py` parses the model's SQL, checks it and writes it out again. The reader role then runs it, read-only and with a time limit.
 
 **Decisions**
 - New numbers are rounded as their column would round them before they're compared, so extra decimals aren't taken for a revision.
@@ -200,7 +200,7 @@ Each phase was meant to go: write the tests from the build plan's list, see them
 **Tests:** `crud/test_rows.py`, and `test_sql_check.py` with its cases in `tests/fixtures/sql_check_cases.json`.
 
 **Check by hand**
-- `ALLOWED_FUNCTIONS` in `utils.py`, one by one.
+- `ALLOWED_FUNCTIONS` in `sql_guard.py`, one by one.
 - `_coerce` and `_same_value` in `rows.py`: they decide what counts as a duplicate.
 
 ### A6. Sources (`887bb12`)

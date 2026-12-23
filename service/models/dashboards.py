@@ -76,6 +76,9 @@ class Widget(Base):
     origin: Mapped[WidgetOrigin] = mapped_column(
         pg_enum(WidgetOrigin, "widget_origin"), server_default="user"
     )
+    pinned_from_message_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("management.messages.id", ondelete="SET NULL")
+    )
     created_at: Mapped[CreatedAt]
     updated_at: Mapped[UpdatedAt]
 
