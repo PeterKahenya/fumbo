@@ -77,10 +77,9 @@ cd service && make check
 
 ## 6. Not covered yet
 
-- **No real model has answered anything.** The prompts, and how OpenAI takes the answer's format, are untested. `make evals` asks eight questions about the seed world and compares the answers with the data. It needs an API key. The agreed sample questions (spec, prerequisite 6) should replace them.
-- **CI has never run on this branch,** and nobody has rendered the changed diagrams.
-- **A file already marked as unhandled isn't picked up** when an admin creates a task that would match it. It has to be added again.
-- **A shared dashboard's title is shown to everyone,** even if it's the title of a table some of them can't see. Its widgets are left out.
-- **Many slow queries at once make other data wait.** Each process has 15 reader connections, and a query can hold one for 10 s. Charts and answers hold no second connection meanwhile, but pages of rows and Home do while they wait for a reader, so enough of them can slow down everything else. It hasn't been measured with several processes.
-- **A body over 1 MB** is refused in plain text, not as JSON. Only a program would send one.
+- **No real model has answered anything.** The prompts, and how OpenAI takes the answer's format, are untested. `make evals` asks eight questions about the seed world and compares the answers with the data. It needs an API key. The agreed sample questions (spec, prerequisite 6) should replace them. See [issue 21](https://github.com/PeterKahenya/fumbo/issues/21).
+- **A file already marked as unhandled isn't picked up** when an admin creates a task that would match it. It has to be added again. See [issue 18](https://github.com/PeterKahenya/fumbo/issues/18).
+- **A shared dashboard's title is shown to everyone,** even if it's the title of a table some of them can't see. Its widgets are left out. See [issue 17](https://github.com/PeterKahenya/fumbo/issues/17).
+- **Many slow queries at once make other data wait.** Each process has 15 reader connections, and a query can hold one for 10 s. Charts and answers hold no second connection meanwhile, but pages of rows and Home do while they wait for a reader, so enough of them can slow down everything else. It hasn't been measured with several processes. See [issue 19](https://github.com/PeterKahenya/fumbo/issues/19).
+- **A body over 1 MB** is refused in plain text, not as JSON. Only a program would send one. See [issue 20](https://github.com/PeterKahenya/fumbo/issues/20).
 - **Limits per network address** for sign-in and sign-up: [issue 16](https://github.com/PeterKahenya/fumbo/issues/16).
