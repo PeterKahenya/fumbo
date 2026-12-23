@@ -27,6 +27,10 @@ jobs:
         image: redis:7-alpine
         ports: ["6379:6379"]
         options: --health-cmd "redis-cli ping" --health-interval 5s --health-retries 10
+      mailpit:  # the agent's tests send real emails to it
+        image: axllent/mailpit
+        ports: ["1025:1025", "8025:8025"]
+        options: --health-cmd "/mailpit readyz" --health-interval 5s --health-retries 10
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
