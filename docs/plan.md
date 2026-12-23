@@ -112,7 +112,7 @@ it("describes a weekly schedule in plain words", () => {
 
 ### 2.4 Language models
 
-- Both applications build their model from a `provider:model` string (§5.4). `fake:<fixture>` loads a scripted model: a JSON file listing each turn's message and tool calls, played back by a small subclass of LangChain's fake chat model that accepts bound tools. `fake:` is refused when `ENVIRONMENT=production`.
+- Both applications build their model from a `provider:model` string (§5.4). `fake:<fixture>` loads a scripted model: a JSON file listing each turn's message and tool calls, played back by a small subclass of LangChain's fake chat model that accepts bound tools. `fake:<folder>` holds several, each naming in `said` the messages it answers, so one stack can play every end-to-end journey. `fake:` is refused when `ENVIRONMENT=production`.
 - Agent-loop tests script whole runs: read the outline, write the plan, propose a table, insert rows, react to a rejection. Fixtures live in `agent/tests/fixtures/models/` and `service/tests/fixtures/models/`. End-to-end runs use the same files, mounted into the containers by `compose.e2e.yaml`.
 - Unit tests of the graph use LangGraph's in-memory checkpointer; integration tests use the PostgreSQL checkpointer in the `langgraph` schema.
 - Prompts are developed against evals, the test-first loop for model behaviour: write the expected tables for an agreed sample source (spec prerequisite 6), then change the prompt until the eval passes. Evals call a real provider, so they run nightly and before each release (§10.2), and by hand in step F12.4.

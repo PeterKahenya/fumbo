@@ -1,5 +1,6 @@
 """Building the language model from a provider:model string (architecture §5.4, plan §2.4)."""
 
+import json
 from functools import reduce
 from operator import add
 from pathlib import Path
@@ -55,6 +56,37 @@ def test_a_fake_model_picks_its_script_up_again_in_another_process() -> None:
     conversation = [HumanMessage("Go"), AIMessage("I will read the first section.")]
 
     assert make_model(TWO_TURNS, environment="test").invoke(conversation).content == "Done."
+
+
+@pytest.fixture
+def folder(tmp_path: Path) -> str:
+    """Two scripts for what is said, and one for everything else."""
+    scripts = {
+        "auction": {"said": "bill auction", "turns": [{"content": "7.84"}, {"content": "End"}]},
+        "rate": {"said": "dollar", "turns": [{"content": "129.31"}]},
+        "anything": {"turns": [{"content": "I can't say."}]},
+    }
+    for name, script in scripts.items():
+        (tmp_path / f"{name}.json").write_text(json.dumps(script))
+    return f"fake:{tmp_path}"
+
+
+def test_a_folder_of_scripts_answers_by_what_is_said(folder: str) -> None:
+    model = make_model(folder, environment="test")
+
+    assert model.invoke([HumanMessage("How is the dollar?")]).content == "129.31"
+    assert model.invoke([HumanMessage("And the bill auction?")]).content == "7.84"
+    assert model.invoke([HumanMessage("What is the weather?")]).content == "I can't say."
+
+
+def test_a_folder_of_scripts_starts_one_for_each_question(folder: str) -> None:
+    model = make_model(folder, environment="test")
+    asked = [HumanMessage("How is the dollar?"), AIMessage("129.31")]
+
+    first = model.invoke([*asked, HumanMessage("And the bill auction?")])
+    second = model.invoke([*asked, HumanMessage("And the bill auction?"), first])
+
+    assert (first.content, second.content) == ("7.84", "End")
 
 
 def test_a_fake_model_streams_its_words_and_tool_calls() -> None:

@@ -72,7 +72,7 @@ def test_the_first_call_gets_the_prompt_context_schema_source_and_instructions(
     )
     with_tables(runtime, postgresql, task)
     run_id = dispatched_run(postgresql, task)
-    model = ListeningModel(script=Script(turns=[DONE]))
+    model = ListeningModel(scripts=[Script(turns=[DONE])])
 
     execute_run(replace(runtime, model=model), run_id)
 
@@ -96,9 +96,15 @@ def test_only_the_first_section_is_given_and_read_source_returns_the_rest(
     fetcher.serve(RATES_URL, "<h1>One</h1><p>first</p><h1>Two</h1><p>second</p>", "text/html")
     run_id = dispatched_run(postgresql, insert_task(postgresql))
     model = ListeningModel(
-        script=Script(
-            turns=[turn(call("read_source", section=2)), turn(call("read_source", section=9)), DONE]
-        )
+        scripts=[
+            Script(
+                turns=[
+                    turn(call("read_source", section=2)),
+                    turn(call("read_source", section=9)),
+                    DONE,
+                ]
+            )
+        ]
     )
 
     execute_run(replace(runtime, model=model), run_id)
@@ -111,7 +117,7 @@ def test_only_the_first_section_is_given_and_read_source_returns_the_rest(
     assert "no section 9" in str(error.text)
     assert events(postgresql, run_id, "tool_result")[0][1] == {
         "tool": "read_source",
-        "tool_call_id": model.script.turns[0].tool_calls[0].id,
+        "tool_call_id": model.scripts[0].turns[0].tool_calls[0].id,
         "status": "success",
         "section": 2,
         "title": "Two",
@@ -357,7 +363,7 @@ def test_sections_read_long_ago_make_way_once_the_conversation_is_long(
 ) -> None:
     monkeypatch.setattr("graph.agent.LONG_CONVERSATION_TOKENS", 10)
     turns = [turn(call("read_source", section=1)) for _ in range(KEPT_READS + 2)]
-    model = ListeningModel(script=Script(turns=[*turns, DONE]))
+    model = ListeningModel(scripts=[Script(turns=[*turns, DONE])])
     run_id = dispatched_run(postgresql, insert_task(postgresql))
 
     execute_run(replace(runtime, model=model), run_id)

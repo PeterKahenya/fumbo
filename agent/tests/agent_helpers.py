@@ -31,7 +31,7 @@ def turn(*calls: ScriptedToolCall, says: str = "", tokens: int = 0) -> ScriptedT
 
 def playing(runtime: Runtime, *turns: ScriptedTurn) -> Runtime:
     """The same runtime with a model that plays `turns`."""
-    return replace(runtime, model=ScriptedChatModel(script=Script(turns=list(turns))))
+    return replace(runtime, model=ScriptedChatModel(scripts=[Script(turns=list(turns))]))
 
 
 def dispatched_run(postgresql: Connection, task_id: UUID, **overrides: Any) -> UUID:
@@ -143,7 +143,7 @@ def acting(
     runtime: Runtime, during: dict[int, Callable[[], None]], *turns: ScriptedTurn
 ) -> Runtime:
     """Like `playing`, calling `during[n]` while the model answers turn n, from 0."""
-    return replace(runtime, model=ActingModel(script=Script(turns=list(turns)), during=during))
+    return replace(runtime, model=ActingModel(scripts=[Script(turns=list(turns))], during=during))
 
 
 class WorkerLost(BaseException):

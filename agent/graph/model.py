@@ -4,7 +4,8 @@ The agent and the service each have a copy of this file, and a test keeps them t
 
 Models are named `provider:model`, so switching provider is a change of setting.
 `fake:<path>` names a scripted model for tests: a JSON file of turns, each with the
-message and tool calls the model should return, played back in order.
+message and tool calls the model should return, played back in order. A folder holds
+several, each for the questions that contain what its `said` names.
 """
 
 import json
@@ -18,7 +19,7 @@ from typing import Any
 from langchain.chat_models import init_chat_model
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel, LanguageModelInput
-from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.runnables import Runnable
 from langchain_core.tools import BaseTool
@@ -41,7 +42,7 @@ def make_model(spec: str, environment: Environment) -> BaseChatModel:
 
     Args:
         spec: `provider:model`, such as `openai:gpt-5.6-luna`, or `fake:<path>` for
-            a scripted model read from a JSON file.
+            a scripted model read from a JSON file, or from a folder of them.
         environment: The running environment. Scripted models are refused in
             production.
 
@@ -112,6 +113,8 @@ class ScriptedTurn(BaseModel):
 class Script(BaseModel):
     """A scripted model's whole conversation, as stored in its JSON file."""
 
+    said: str = ""
+    """What a message has to contain for this script to answer it."""
     turns: list[ScriptedTurn]
 
 
@@ -122,9 +125,13 @@ class ScriptedChatModel(BaseChatModel):
     already in it. It keeps no state of its own, so a run resumed in another process
     carries on where its script was. The tools are ignored: the script already says
     which tools the model calls.
+
+    With several scripts, the latest message that one of them is for decides which one
+    answers, and the script starts there.
     """
 
-    script: Script
+    scripts: list[Script]
+    """Those for certain messages first."""
 
     @property
     def _llm_type(self) -> str:
@@ -147,10 +154,11 @@ class ScriptedChatModel(BaseChatModel):
         run_manager: CallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> ChatResult:
-        reached = sum(isinstance(message, AIMessage) for message in messages)
-        if reached >= len(self.script.turns):
+        script, since = self._script_for(messages)
+        reached = sum(isinstance(message, AIMessage) for message in since)
+        if reached >= len(script.turns):
             raise RuntimeError("The scripted model has no turns left.")
-        turn = self.script.turns[reached]
+        turn = script.turns[reached]
         answer = AIMessage(
             content=turn.content,
             tool_calls=[
@@ -164,6 +172,17 @@ class ScriptedChatModel(BaseChatModel):
             },
         )
         return ChatResult(generations=[ChatGeneration(message=answer)])
+
+    def _script_for(self, messages: list[BaseMessage]) -> tuple[Script, list[BaseMessage]]:
+        """Return the script that answers, and the messages since it started."""
+        if len(self.scripts) == 1:
+            return self.scripts[0], messages
+        for index in range(len(messages) - 1, -1, -1):
+            if isinstance(messages[index], HumanMessage):
+                for script in self.scripts:
+                    if script.said in messages[index].text:
+                        return script, messages[index:]
+        raise RuntimeError("No script is for this conversation.")
 
     def _stream(
         self,
@@ -197,8 +216,11 @@ class ScriptedChatModel(BaseChatModel):
 
 
 def _scripted_model(path: Path) -> ScriptedChatModel:
+    paths = sorted(path.glob("*.json")) if path.is_dir() else [path]
     try:
-        script = Script.model_validate_json(path.read_text())
+        scripts = [Script.model_validate_json(each.read_text()) for each in paths]
     except (OSError, ValidationError) as e:
         raise ConfigurationError(f"The model script {str(path)!r} can't be read: {e}") from e
-    return ScriptedChatModel(script=script)
+    if not scripts:
+        raise ConfigurationError(f"The folder {str(path)!r} holds no model scripts.")
+    return ScriptedChatModel(scripts=sorted(scripts, key=lambda script: not script.said))
