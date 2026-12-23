@@ -5,6 +5,7 @@ import { Fragment, type ReactNode } from "react";
 import { useSession } from "@/lib/providers/AppProviders";
 import { isAdmin } from "@/lib/types/auth";
 import { Bell } from "./Bell";
+import { SearchBox } from "./SearchBox";
 
 type Crumb = { label: string; href?: string };
 
@@ -46,7 +47,10 @@ export function Page({ crumbs, eyebrow, title, chip, subtitle, actions, children
             </Fragment>
           ))}
         </nav>
-        <div className="ml-auto flex items-center gap-md">{isAdmin(user) && <Bell />}</div>
+        <div className="ml-auto flex min-w-0 items-center gap-md">
+          <SearchBox />
+          {isAdmin(user) && <Bell />}
+        </div>
       </header>
       <main className="flex min-w-0 flex-col gap-section-gap px-page-padding-x pt-page-padding-top pb-page-padding-bottom">
         <div className="flex flex-wrap items-end justify-between gap-xl">

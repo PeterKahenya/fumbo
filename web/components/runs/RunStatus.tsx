@@ -12,6 +12,18 @@ const MARKS: Record<Status, string> = {
   cancelled: "h-px w-[7px] bg-on-surface-subtle",
 };
 
+/** The mark for how a run stands. It always goes with words. */
+export function StatusMark({ status }: { status: Status }) {
+  if (status === "rolled_back") {
+    return (
+      <span aria-hidden="true" className="figure text-figure-sm">
+        ↺
+      </span>
+    );
+  }
+  return <span aria-hidden="true" className={`shrink-0 ${MARKS[status]}`} />;
+}
+
 /** A mark and a word for how a run stands. */
 export function RunStatus({
   status,
@@ -24,13 +36,7 @@ export function RunStatus({
     <span
       className={`inline-flex items-center gap-[7px] whitespace-nowrap ${status === "running" ? "text-on-surface" : "text-on-surface-muted"}`}
     >
-      {status === "rolled_back" ? (
-        <span aria-hidden="true" className="figure text-figure-sm">
-          ↺
-        </span>
-      ) : (
-        <span aria-hidden="true" className={`shrink-0 ${MARKS[status]}`} />
-      )}
+      <StatusMark status={status} />
       {STATUS_NAMES[status]}
       {status === "running" && <WorkingDots />}
       {isPartlyRolledBack && (
@@ -42,7 +48,8 @@ export function RunStatus({
   );
 }
 
-function WorkingDots() {
+/** Three dots for something that is going. */
+export function WorkingDots() {
   return (
     <span aria-hidden="true" className="inline-flex gap-[3px]">
       {[0, 1, 2].map((dot) => (

@@ -42,7 +42,8 @@ export function CatalogueScreen() {
   );
 }
 
-function NoTables() {
+/** What to do when there is no table to see. */
+export function NoTables() {
   if (isAdmin(useSession())) {
     return (
       <Empty

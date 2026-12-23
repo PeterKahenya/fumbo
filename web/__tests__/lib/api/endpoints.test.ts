@@ -8,6 +8,7 @@ import { client } from "@/lib/api/client";
 import * as dashboards from "@/lib/api/dashboards";
 import * as data from "@/lib/api/data";
 import * as files from "@/lib/api/files";
+import * as home from "@/lib/api/home";
 import * as notifications from "@/lib/api/notifications";
 import * as rollbacks from "@/lib/api/rollbacks";
 import * as runs from "@/lib/api/runs";
@@ -23,6 +24,8 @@ import {
   makeEvents,
   makeExplorer,
   makeFile,
+  makeFound,
+  makeHome,
   makeListedRun,
   makeNotification,
   makeProvenance,
@@ -365,6 +368,14 @@ test.each<[string, () => Promise<unknown>, unknown, unknown, [string, string, un
     makeExplorer(),
     makeExplorer(),
     ["put", `/access/${uuid(3)}`, { table_ids: [T] }],
+  ],
+  ["getHome", () => home.getHome(), makeHome(), makeHome(), ["get", "/home"]],
+  [
+    "search",
+    () => home.search("bulletin 148"),
+    makeFound(),
+    makeFound(),
+    ["get", "/search?q=bulletin+148"],
   ],
   [
     "getDashboards",

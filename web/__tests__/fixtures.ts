@@ -22,6 +22,7 @@ import { dashboard, widget, type Dashboard, type Widget } from "@/lib/types/dash
 import { provenance, rowPage, type Provenance, type RowPage } from "@/lib/types/data";
 import { queryResult, type QueryResult } from "@/lib/types/widgets";
 import { file, type StoredFile } from "@/lib/types/files";
+import { found, home, type Found, type Home } from "@/lib/types/home";
 import { notification, type Notification } from "@/lib/types/notifications";
 import {
   listedRun,
@@ -476,6 +477,40 @@ export function makeExplorer(extra: Partial<ExplorerAccess> = {}): ExplorerAcces
     name: "Grace Njeri",
     email: "grace.njeri@example.com",
     table_ids: [],
+    ...extra,
+  });
+}
+
+/** Home as an admin sees it. */
+export function makeHome(extra: Partial<Home> = {}): Home {
+  const { widgets, ...macro } = makeDashboard({ scope: "shared", author: "Brian Otieno" });
+  return home.parse({
+    dashboard: { ...macro, widgets },
+    recent_tables: [{ ...makeTable(), last_change: { inserted: 62, updated: 4, deleted: 0 } }],
+    dashboards: [macro],
+    admin: {
+      active_runs: [
+        {
+          run: makeListedRun({ status: "running" }),
+          progress: { done: 1, total: 4, current: "Store the rates in `exchange_rates`" },
+        },
+      ],
+      approvals: { count: 2, soonest_expires_at: "2026-12-18T13:12:00Z" },
+      unhandled_files: { count: 1, latest_name: "kra_revenue_q3_2026.pdf" },
+      activity: [{ kind: "started", run: theRun, at: "2026-12-18T12:30:00Z", detail: null }],
+    },
+    ...extra,
+  });
+}
+
+/** What an admin finds. */
+export function makeFound(extra: Partial<Found> = {}): Found {
+  const { id, title, description } = makeTable();
+  return found.parse({
+    tables: [{ id, title, description }],
+    dashboards: [makeDashboard({ title: "Exchange desk" })],
+    tasks: [makeTask()],
+    runs: [makeListedRun()],
     ...extra,
   });
 }

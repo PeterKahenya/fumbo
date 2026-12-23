@@ -4,11 +4,11 @@ import "react-grid-layout/css/styles.css";
 import type { KeyboardEvent } from "react";
 import { GridLayout, useContainerWidth, type Layout } from "react-grid-layout";
 import { Chip } from "@/components/ui/Chip";
-import { IconButton } from "@/components/ui/Button";
+import { ButtonLink, IconButton } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { useWidgetData } from "@/lib/hooks/useDashboards";
 import type { PlacedWidget, TimeRange, Widget } from "@/lib/types/dashboards";
-import { GRID_COLUMNS, type Place } from "@/lib/types/widgets";
+import { chartSpec, GRID_COLUMNS, type Place } from "@/lib/types/widgets";
 import { needsData, WidgetCard } from "./WidgetCard";
 
 const [ROW_HEIGHT, GAP] = [64, 8];
@@ -29,6 +29,8 @@ type WidgetGridProps = {
   range?: TimeRange;
   /** Given while someone arranges it. */
   editing?: Editing;
+  /** Whether each chart offers to ask about its table. */
+  canAsk?: boolean;
   /** Where widgets were moved to since they were read. */
   places?: Record<string, PlacedWidget>;
 };
@@ -36,8 +38,19 @@ type WidgetGridProps = {
 const heightOf = (rows: number): number => rows * (ROW_HEIGHT + GAP) - GAP;
 
 /** The widgets of a dashboard, each in its place. */
-export function WidgetGrid({ dashboardId, widgets, range, editing, places = {} }: WidgetGridProps) {
-  const { width: measured, containerRef } = useContainerWidth();
+export function WidgetGrid({
+  dashboardId,
+  widgets,
+  range,
+  editing,
+  canAsk = false,
+  places = {},
+}: WidgetGridProps) {
+  const {
+    width: measured,
+    containerRef,
+    mounted,
+  } = useContainerWidth({ measureBeforeMount: true });
   const width = measured || FIRST_WIDTH; // what isn't laid out yet has none
   const placeOf = ({ id, layout }: Widget): Place => {
     const { x, y, w, h } = places[id] ?? layout;
@@ -50,6 +63,7 @@ export function WidgetGrid({ dashboardId, widgets, range, editing, places = {} }
       dashboardId={dashboardId}
       range={range}
       editing={editing}
+      canAsk={canAsk}
     />
   );
   const inOrder = widgets.toSorted((a, b) => {
@@ -72,7 +86,7 @@ export function WidgetGrid({ dashboardId, widgets, range, editing, places = {} }
 
   return (
     <div ref={containerRef} className="min-w-0">
-      {width < NARROW_PX ? (
+      {!mounted ? null : width < NARROW_PX ? (
         <div className="flex flex-col gap-gutter">
           {inOrder.map((widget) => (
             <div key={widget.id} style={{ height: heightOf(placeOf(widget).h) }}>
@@ -109,10 +123,21 @@ type GridWidgetProps = {
   dashboardId: string;
   range: TimeRange | undefined;
   editing: Editing | undefined;
+  canAsk: boolean;
 };
 
-function GridWidget({ widget, place, dashboardId, range, editing }: GridWidgetProps) {
+/** The table a chart draws, for one that draws a single table. */
+function tableOf(spec: unknown): string | null {
+  const { data } = chartSpec.safeParse(spec);
+  if (!data) return null;
+  if ("sql" in data.query)
+    return data.query.table_ids.length === 1 ? data.query.table_ids[0]! : null;
+  return data.query.table_id;
+}
+
+function GridWidget({ widget, place, dashboardId, range, editing, canAsk }: GridWidgetProps) {
   const { id, title, spec, origin } = widget;
+  const askable = canAsk && tableOf(spec);
   const { data, error, mutate } = useWidgetData(dashboardId, needsData(spec) ? id : null, range);
   return (
     <WidgetCard
@@ -140,6 +165,17 @@ function GridWidget({ widget, place, dashboardId, range, editing }: GridWidgetPr
       }
       extras={
         <>
+          {askable && (
+            <ButtonLink
+              href={`/interact?table=${askable}`}
+              variant="ghost"
+              size="small"
+              icon="ask"
+              aria-label={`Ask about ${title}`}
+            >
+              Ask
+            </ButtonLink>
+          )}
           {origin === "pinned_answer" && <Chip icon="pin">Pinned from Ask</Chip>}
           {editing && (
             <IconButton

@@ -65,6 +65,31 @@ export function formatWhen(moment: Moment, now: Date = new Date()): string {
   return day.endsWith(year) ? day.slice(0, -year.length) : day;
 }
 
+const longDate = new Intl.DateTimeFormat("en-GB", {
+  timeZone: TIME_ZONE,
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+});
+
+/** Write a day in full: "Friday 18 December 2026". */
+export const formatLongDate = (moment: Moment): string =>
+  longDate.format(new Date(moment)).replace(",", "");
+
+/** Count the days since a moment by the calendar: 0 for today, 1 for yesterday. */
+export function daysAgo(moment: Moment, now: Date = new Date()): number {
+  const dayOf = (one: Moment) => Date.parse(`${formatDate(one)} UTC`) / DAY_MS;
+  return dayOf(now) - dayOf(moment);
+}
+
+/** Greet someone by the time of day. */
+export function greeting(now: Date): string {
+  const hour = Number(partsOf(now).hour) % 24; // some browsers write midnight as 24
+  if (hour < 12) return "Good morning";
+  return hour < 18 ? "Good afternoon" : "Good evening";
+}
+
 /** Write how long something took: "2m 14s". */
 export function formatElapsed(seconds: number): string {
   const whole = Math.max(0, Math.round(seconds));

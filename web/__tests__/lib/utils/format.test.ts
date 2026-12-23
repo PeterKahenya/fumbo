@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
+  daysAgo,
   formatCountdown,
+  formatLongDate,
+  greeting,
   formatTimeOfDay,
   countOf,
   formatBytes,
@@ -101,4 +104,26 @@ test.each([
 
 test("a log's times go to the second", () => {
   expect(formatTimeOfDay("2026-12-18T12:30:41.5Z")).toBe("15:30:41");
+});
+
+test.each([
+  ["2026-12-18T02:00:00Z", "Good morning"],
+  ["2026-12-18T08:59:00Z", "Good morning"],
+  ["2026-12-18T09:00:00Z", "Good afternoon"],
+  ["2026-12-18T14:59:00Z", "Good afternoon"],
+  ["2026-12-18T15:00:00Z", "Good evening"],
+  ["2026-12-17T21:00:00Z", "Good morning"], // midnight in Nairobi
+])("at %s people are greeted with %s", (now, words) => {
+  expect(greeting(new Date(now))).toBe(words);
+});
+
+test("a day can be written out in full", () => {
+  expect(formatLongDate("2026-12-17T21:30:00Z")).toBe("Friday 18 December 2026");
+});
+
+test("days ago are counted by the calendar in East Africa", () => {
+  const now = new Date("2026-12-18T05:00:00Z");
+  expect(daysAgo("2026-12-17T21:00:00Z", now)).toBe(0);
+  expect(daysAgo("2026-12-17T20:59:00Z", now)).toBe(1);
+  expect(daysAgo("2026-12-11T12:00:00Z", now)).toBe(7);
 });
