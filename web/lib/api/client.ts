@@ -37,25 +37,29 @@ export const client = axios.create({
 });
 
 client.interceptors.response.use(undefined, (error: unknown) => {
-  const problem = asApiError(error);
-  const detour = DETOURS[problem.code];
-  if (detour) goTo(detour);
-  return Promise.reject(problem);
+  const response = axios.isAxiosError(error) ? error.response : undefined;
+  return Promise.reject(refusalOf(response?.status ?? 0, response?.data));
 });
 
-/** Turn a failed request into words. What isn't Fumbo's own answer is never shown. */
-function asApiError(error: unknown): ApiError {
-  const response = axios.isAxiosError(error) ? error.response : undefined;
-  const parsed = refusal.safeParse(response?.data);
-  if (response && parsed.success) {
-    const { code, message, fields } = parsed.data;
-    return new ApiError(response.status, code, message, fields);
+/**
+ * Turn a failed request into words, and send people on if they have to go elsewhere first.
+ *
+ * @param status The HTTP status; 0 when no answer came.
+ * @param data What came with it. What isn't Fumbo's own answer is never shown.
+ */
+export function refusalOf(status: number, data?: unknown): ApiError {
+  const parsed = refusal.safeParse(data);
+  if (!parsed.success) {
+    return new ApiError(
+      status,
+      "unreachable",
+      "Fumbo can't be reached. Check your connection and try again.",
+    );
   }
-  return new ApiError(
-    response?.status ?? 0,
-    "unreachable",
-    "Fumbo can't be reached. Check your connection and try again.",
-  );
+  const { code, message, fields } = parsed.data;
+  const detour = DETOURS[code];
+  if (detour) goTo(detour);
+  return new ApiError(status, code, message, fields);
 }
 
 /**

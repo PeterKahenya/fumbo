@@ -21,6 +21,7 @@ import {
 import { dashboard, widget, type Dashboard, type Widget } from "@/lib/types/dashboards";
 import { provenance, rowPage, type Provenance, type RowPage } from "@/lib/types/data";
 import { queryResult, type QueryResult } from "@/lib/types/widgets";
+import { conversation, message, type Conversation, type Message } from "@/lib/types/conversations";
 import { file, type StoredFile } from "@/lib/types/files";
 import { found, home, type Found, type Home } from "@/lib/types/home";
 import { notification, type Notification } from "@/lib/types/notifications";
@@ -511,6 +512,52 @@ export function makeFound(extra: Partial<Found> = {}): Found {
     dashboards: [makeDashboard({ title: "Exchange desk" })],
     tasks: [makeTask()],
     runs: [makeListedRun()],
+    ...extra,
+  });
+}
+
+const exchangeRates = { id: uuid(200), title: "Exchange rates" };
+
+/** The parts of an answer: words, a chart, what to ask next and what was looked at. */
+export const answerParts = [
+  { kind: "text", index: 0, tables: [exchangeRates], text: "The shilling has been **steady**." },
+  {
+    kind: "chart",
+    index: 1,
+    tables: [exchangeRates],
+    title: "KES per US dollar, 2026",
+    spec: lineSpec,
+  },
+  { kind: "follow_ups", index: 2, tables: [exchangeRates], questions: ["And the euro?"] },
+  {
+    kind: "trace",
+    index: 3,
+    tables: [exchangeRates],
+    lines: ["Looked in Exchange rates", "Read 52 rows"],
+  },
+];
+
+export function makeQuestion(text: string, extra: Partial<Message> = {}): Message {
+  return message.parse({
+    id: uuid(501),
+    role: "user",
+    parts: [{ kind: "text", index: 0, tables: [], text }],
+    has_hidden_parts: false,
+    created_at: "2026-12-18T12:00:00Z",
+    ...extra,
+  });
+}
+
+export function makeAnswer(extra: Partial<Message> = {}): Message {
+  return makeQuestion("", { id: uuid(502), role: "assistant", parts: answerParts, ...extra });
+}
+
+export function makeConversation(extra: Partial<Conversation> = {}): Conversation {
+  return conversation.parse({
+    id: uuid(500),
+    title: "Shilling vs dollar this year",
+    updated_at: "2026-12-18T12:00:00Z",
+    messages: [makeQuestion("How has the shilling moved this year?"), makeAnswer()],
     ...extra,
   });
 }

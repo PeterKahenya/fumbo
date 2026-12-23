@@ -75,7 +75,7 @@ export const statSpec = z
   })
   .refine((spec) => [spec.value, spec.time ?? 0].every((place) => place < widthOf(spec.query)));
 
-const tableSpec = z.strictObject({ kind: z.literal("table"), query: question });
+export const tableSpec = z.strictObject({ kind: z.literal("table"), query: question });
 const rawRowsSpec = z.strictObject({ kind: z.literal("raw_rows"), table_id: id });
 const textSpec = z.strictObject({ kind: z.literal("text"), text: z.string().trim().min(1) });
 

@@ -5,7 +5,7 @@ import { Fragment, useState } from "react";
 import { AddViewsDialog } from "@/components/dashboards/AddViewsDialog";
 import { WidgetGrid } from "@/components/dashboards/WidgetGrid";
 import { Page } from "@/components/shell/Page";
-import { Button } from "@/components/ui/Button";
+import { Button, ButtonLink } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Logo } from "@/components/ui/Logo";
 import { Empty, Loaded, Loading } from "@/components/ui/states";
@@ -58,9 +58,14 @@ function TablePage({ table }: { table: Table }) {
         </>
       }
       actions={
-        <Button variant="primary" icon="plus" onClick={() => setIsAdding(true)}>
-          Add to a dashboard
-        </Button>
+        <>
+          <ButtonLink href={`/interact?table=${table.id}`} icon="ask">
+            Ask about this table
+          </ButtonLink>
+          <Button variant="primary" icon="plus" onClick={() => setIsAdding(true)}>
+            Add to a dashboard
+          </Button>
+        </>
       }
     >
       <Tabs

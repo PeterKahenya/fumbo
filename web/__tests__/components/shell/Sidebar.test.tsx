@@ -71,10 +71,11 @@ test("explorers' pages never ask about runs", () => {
   expect(getRuns).not.toHaveBeenCalled();
 });
 
-test("everyone finds the data tables and dashboards, and admins the access to them", () => {
+test("everyone finds the data tables, dashboards and Ask, and admins the access to them", () => {
   const { unmount } = renderAs("explorer", <Sidebar />);
   expect(screen.getByRole("link", { name: "Data tables" })).toHaveAttribute("href", "/visualize");
   expect(screen.getByRole("link", { name: "Dashboards" })).toHaveAttribute("href", "/dashboards");
+  expect(screen.getByRole("link", { name: "Ask" })).toHaveAttribute("href", "/interact");
   expect(screen.queryByRole("link", { name: "Access" })).not.toBeInTheDocument();
   unmount();
   renderAs("admin", <Sidebar />);

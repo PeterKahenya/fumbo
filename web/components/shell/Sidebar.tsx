@@ -95,6 +95,7 @@ export function Sidebar() {
       <NavItem href="/" icon="home" label="Home" />
       <NavItem href="/visualize" icon="tables" label="Data tables" />
       <NavItem href="/dashboards" icon="dashboards" label="Dashboards" />
+      <NavItem href="/interact" icon="ask" label="Ask" />
       {isAdmin(user) && (
         <>
           <div className="figure px-[9px] pt-[14px] pb-xs text-eyebrow text-on-surface-subtle max-lg:sr-only">

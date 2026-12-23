@@ -5,6 +5,7 @@ import * as approvals from "@/lib/api/approvals";
 import * as auth from "@/lib/api/auth";
 import * as catalogue from "@/lib/api/catalogue";
 import { client } from "@/lib/api/client";
+import * as conversations from "@/lib/api/conversations";
 import * as dashboards from "@/lib/api/dashboards";
 import * as data from "@/lib/api/data";
 import * as files from "@/lib/api/files";
@@ -17,9 +18,11 @@ import * as tasks from "@/lib/api/tasks";
 import * as users from "@/lib/api/users";
 import { approvalSummary } from "@/lib/types/approvals";
 import { tableSummary } from "@/lib/types/catalogue";
+import { conversationSummary } from "@/lib/types/conversations";
 import { dashboardSummary } from "@/lib/types/dashboards";
 import {
   makeApproval,
+  makeConversation,
   makeDashboard,
   makeEvents,
   makeExplorer,
@@ -79,6 +82,9 @@ const approvalPage = {
 const notificationPage = { notifications: [makeNotification()], next: null };
 const listedTable = tableSummary.parse(makeTable());
 const listedDashboard = dashboardSummary.parse(makeDashboard());
+const listedConversation = conversationSummary.parse(makeConversation());
+const [C, M] = [uuid(500), uuid(502)];
+const pinned = { dashboard_id: uuid(300), widget_id: uuid(301) };
 const [T, D, W] = [uuid(200), uuid(300), uuid(301)];
 const query = { table_id: T, select: [{ agg: "count" as const }] };
 const note = { title: "Note", spec: { kind: "text" as const, text: "Hello" } };
@@ -368,6 +374,48 @@ test.each<[string, () => Promise<unknown>, unknown, unknown, [string, string, un
     makeExplorer(),
     makeExplorer(),
     ["put", `/access/${uuid(3)}`, { table_ids: [T] }],
+  ],
+  [
+    "getConversations",
+    () => conversations.getConversations(),
+    { conversations: [listedConversation] },
+    [listedConversation],
+    ["get", "/conversations"],
+  ],
+  [
+    "startConversation",
+    () => conversations.startConversation(),
+    listedConversation,
+    listedConversation,
+    ["post", "/conversations"],
+  ],
+  [
+    "getConversation",
+    () => conversations.getConversation(C),
+    makeConversation(),
+    makeConversation(),
+    ["get", `/conversations/${C}`],
+  ],
+  [
+    "getPartData",
+    () => conversations.getPartData(M, 1),
+    makeResult(),
+    makeResult(),
+    ["get", `/messages/${M}/parts/1/data`],
+  ],
+  [
+    "pinPart",
+    () => conversations.pinPart(M, 1, D),
+    pinned,
+    pinned,
+    ["post", `/messages/${M}/parts/1/pin`, { dashboard_id: D }],
+  ],
+  [
+    "pinPart to the default dashboard",
+    () => conversations.pinPart(M, 1, null),
+    pinned,
+    pinned,
+    ["post", `/messages/${M}/parts/1/pin`],
   ],
   ["getHome", () => home.getHome(), makeHome(), makeHome(), ["get", "/home"]],
   [

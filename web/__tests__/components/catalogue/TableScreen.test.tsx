@@ -197,3 +197,11 @@ test("Fumbo's views can be put on a new dashboard", async () => {
   });
   expect(await screen.findByText("Added to FX desk.")).toBeVisible();
 });
+
+test("a question about the table can be asked from its page", async () => {
+  renderAs("explorer", <TableScreen id={uuid(200)} />);
+  expect(await screen.findByRole("link", { name: "Ask about this table" })).toHaveAttribute(
+    "href",
+    `/interact?table=${uuid(200)}`,
+  );
+});

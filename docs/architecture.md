@@ -180,7 +180,7 @@ web/
 │   ├── charts/                   # d3-based charts
 │   ├── dashboards/               # the grid and its widgets
 │   ├── runs/                     # event log, live stream, summary, approval card
-│   ├── assistant/                # chat, message parts, pin button
+│   ├── ask/                      # chat, message parts, pinning
 │   └── generated/                # the components the assistant may render, and their registry
 ├── lib/
 │   ├── api/                      # axios instance, endpoint functions, SSE readers
