@@ -1242,6 +1242,8 @@ All routes are under `/api`. OpenAPI docs are at `/api/docs`.
 
 **Tasks.** The API and the database check the same rules (§4.2). The service works out `next_run_at` when a task is saved, and again when its schedule, time zone or pause changes. A schedule has five plain cron fields. A field that belongs to another source or trigger is refused; when a task's source changes, what belonged to the old one is dropped.
 
+**Runs.** `GET /runs` filters by `task_id` and any number of `status` values, and pages with `before`. `GET /runs/{id}` also holds `titles`, the readable names of tables and columns by stored name, because the log holds what the agent wrote. A run's snapshot is always a download, never shown in the browser: a page's scripts would run on Fumbo's own address. Only a finished run can be re-run, and not after its task was deleted. Changing a task to one-off starts it, as saving a new one does.
+
 **Ownership.** Personal dashboards and conversations belong to their owner: any other user, admins included, gets 404. Shared dashboards are readable by everyone (filtered by access), and only admins can edit, unpublish or delete them. Widget and pin endpoints check the parent dashboard or conversation the same way. Tables are addressed by ID rather than name, so a rename never breaks a link.
 
 ### 6.3 Data access control (spec 12)

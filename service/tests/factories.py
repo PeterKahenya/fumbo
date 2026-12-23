@@ -1,5 +1,6 @@
 """Rows the agent would normally write, inserted as the database superuser for tests."""
 
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -57,6 +58,41 @@ def insert_file(postgresql: Connection, path: str, **overrides: Any) -> UUID:
         "status": "unhandled",
     }
     return insert_row(postgresql, "files", values | overrides)
+
+
+def insert_event(
+    postgresql: Connection, run_id: UUID, seq: int, payload: dict[str, Any], type: str = "message"
+) -> None:
+    """Insert one entry of a run's log."""
+    postgresql.execute(
+        "INSERT INTO management.run_events (run_id, seq, type, payload) VALUES (%s, %s, %s, %s)",
+        [run_id, seq, type, Jsonb(payload)],
+    )
+    postgresql.commit()
+
+
+def insert_approval(postgresql: Connection, run_id: UUID, **overrides: Any) -> UUID:
+    """Insert an approval that waits for a decision."""
+    values: dict[str, Any] = {
+        "run_id": run_id,
+        "interrupt": {},
+        "expires_at": datetime(2100, 1, 1, tzinfo=UTC),
+    }
+    return insert_row(postgresql, "approvals", values | overrides)
+
+
+def insert_operation(postgresql: Connection, run_id: UUID, seq: int, **overrides: Any) -> UUID:
+    """Insert a proposed operation of a run."""
+    values: dict[str, Any] = {
+        "run_id": run_id,
+        "seq": seq,
+        "tool_call_id": f"call_{seq}",
+        "kind": "create_table",
+        "args": {},
+        "args_digest": "",
+        "status": "proposed",
+    }
+    return insert_row(postgresql, "operations", values | overrides)
 
 
 def value_of(postgresql: Connection, query: str, *parameters: Any) -> Any:

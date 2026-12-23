@@ -39,6 +39,15 @@ ACCESS = {
     "GET /api/tasks/{task_id}": ADMINS,
     "PATCH /api/tasks/{task_id}": ADMINS,
     "DELETE /api/tasks/{task_id}": ADMINS,
+    "GET /api/runs": ADMINS,
+    "GET /api/runs/{run_id}": ADMINS,
+    "GET /api/runs/{run_id}/events": ADMINS,
+    "POST /api/runs/{run_id}/cancel": ADMINS,
+    "POST /api/runs/{run_id}/rerun": ADMINS,
+    "GET /api/sources/{source_id}/snapshot": ADMINS,
+    "GET /api/notifications": ADMINS,
+    "GET /api/notifications/unread-count": ADMINS,
+    "POST /api/notifications/{notification_id}/read": ADMINS,
 }
 # What someone with a temporary password can still do.
 WITH_TEMPORARY_PASSWORD = {

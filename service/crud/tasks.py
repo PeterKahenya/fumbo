@@ -9,8 +9,10 @@ from sqlalchemy import Select, and_, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from crud.runs import create_run
 from errors import ApiError, invalid, not_found
 from models import File, Run, Task
+from runtime import Work
 from schema.tasks import (
     LatestRun,
     NewTask,
@@ -78,11 +80,11 @@ async def lock_task(session: AsyncSession, task_id: UUID) -> Task:
     return task
 
 
-async def create_task(session: AsyncSession, root: Path, new: NewTask, created_by: UUID) -> Task:
-    """Save a new task.
+async def create_task(work: Work, root: Path, new: NewTask, created_by: UUID) -> Task:
+    """Save a new task. A one-off task starts straight away.
 
     Args:
-        session: The database session.
+        work: The request's transaction.
         root: The files root, for checking a file's path.
         new: The task.
         created_by: The admin.
@@ -91,16 +93,29 @@ async def create_task(session: AsyncSession, root: Path, new: NewTask, created_b
         ApiError: 422 if its fields don't go together, or 409 if its name is taken.
     """
     values = new.model_dump()
-    await _check(session, root, values)
+    await _check(work.session, root, values)
     task = Task(**values, is_enabled=True, created_by=created_by)
     task.next_run_at = _next_run_at(task)
-    session.add(task)
-    await _save(session)
+    work.session.add(task)
+    await _save(work.session)
+    if task.trigger == "one_off":
+        await create_run(work, task.id, "one_off", triggered_by=created_by)
     return task
 
 
-async def change_task(session: AsyncSession, root: Path, task: Task, change: TaskChange) -> None:
-    """Change a locked task, working out its next run again if its schedule changed.
+async def change_task(
+    work: Work, root: Path, task: Task, change: TaskChange, changed_by: UUID
+) -> None:
+    """Change a task, working out its next run again if its schedule changed.
+
+    A task that becomes one-off starts straight away, as a new one does.
+
+    Args:
+        work: The request's transaction.
+        root: The files root, for checking a file's path.
+        task: The task, locked.
+        change: What to change.
+        changed_by: The admin.
 
     Raises:
         ApiError: 422 if its fields would no longer go together, or 409 if its new name
@@ -108,12 +123,15 @@ async def change_task(session: AsyncSession, root: Path, task: Task, change: Tas
     """
     changes = change.changes()
     values = merge_task({field: getattr(task, field) for field in _FIELDS}, changes)
-    await _check(session, root, values)
+    await _check(work.session, root, values)
+    becomes_one_off = task.trigger != "one_off" == values["trigger"]
     for field, value in values.items():
         setattr(task, field, value)
     if changes.keys() & _SCHEDULE_FIELDS:
         task.next_run_at = _next_run_at(task)
-    await _save(session)
+    await _save(work.session)
+    if becomes_one_off:
+        await create_run(work, task.id, "one_off", triggered_by=changed_by)
 
 
 async def _check(session: AsyncSession, root: Path, values: dict[str, Any]) -> None:

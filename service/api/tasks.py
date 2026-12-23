@@ -5,6 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends
 
+from crud.runs import cancel_waiting_runs
 from crud.tasks import change_task, create_task, list_tasks, lock_task, read_task
 from dependencies import CurrentUser, RuntimeDep, WorkDep, require_role
 from schema.tasks import NewTask, TaskChange, TaskList, TaskOut
@@ -20,8 +21,8 @@ async def read_tasks(work: WorkDep) -> TaskList:
 
 @router.post("", status_code=201)
 async def add_task(body: NewTask, user: CurrentUser, work: WorkDep, runtime: RuntimeDep) -> TaskOut:
-    """Save a task."""
-    task = await create_task(work.session, runtime.settings.files_root, body, user.id)
+    """Save a task. A one-off task starts straight away."""
+    task = await create_task(work, runtime.settings.files_root, body, user.id)
     return await read_task(work.session, task.id)
 
 
@@ -32,15 +33,18 @@ async def read_one_task(task_id: UUID, work: WorkDep) -> TaskOut:
 
 
 @router.patch("/{task_id}")
-async def edit_task(task_id: UUID, body: TaskChange, work: WorkDep, runtime: RuntimeDep) -> TaskOut:
+async def edit_task(
+    task_id: UUID, body: TaskChange, user: CurrentUser, work: WorkDep, runtime: RuntimeDep
+) -> TaskOut:
     """Change a task. Fields left out stay as they are."""
     task = await lock_task(work.session, task_id)
-    await change_task(work.session, runtime.settings.files_root, task, body)
+    await change_task(work, runtime.settings.files_root, task, body, user.id)
     return await read_task(work.session, task_id)
 
 
 @router.delete("/{task_id}", status_code=204)
-async def delete_task(task_id: UUID, work: WorkDep) -> None:
-    """Delete a task. Its runs stay in the history."""
+async def delete_task(task_id: UUID, user: CurrentUser, work: WorkDep) -> None:
+    """Delete a task and cancel its waiting runs. Its runs stay in the history."""
     task = await lock_task(work.session, task_id)
     task.deleted_at = datetime.now(UTC)
+    await cancel_waiting_runs(work.session, task_id, user.id)
