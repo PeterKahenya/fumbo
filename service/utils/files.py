@@ -17,6 +17,7 @@ from errors import ApiError
 
 UPLOADS_FOLDER = "uploads"
 WATCHED_FOLDER = "watched"
+SNAPSHOTS_FOLDER = "snapshots"
 MAX_FILE_BYTES = 200 * 1024 * 1024  # the agent holds a source in memory; it has the same limit
 MAX_NAME_BYTES = 200  # file systems allow 255, and the agent adds to names
 WRITE_BYTES = 1024 * 1024  # fewer, larger writes, as each one goes through a thread

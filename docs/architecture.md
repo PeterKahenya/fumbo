@@ -210,11 +210,12 @@ service/
 ├── dependencies.py      # sessions, current_user, require_role, allowed_tables
 ├── security.py          # password hashing, session cookie (JWT), Origin check
 ├── celery_client.py     # a Celery app used only to send tasks to the agent by name
-├── cli.py               # bootstrap (superuser from env), dev seed data
+├── cli.py               # bootstrap (superuser from env), seed (development and end-to-end runs)
+├── seed.py              # the seed world: made-up tables, runs and people
 ├── models/              # SQLAlchemy ORM models: the single definition of the management schema
 │   ├── base.py          # DeclarativeBase with schema="management", naming conventions
 │   ├── users.py  settings.py  tasks.py  runs.py  approvals.py
-│   ├── schema_description.py  journal.py  dashboards.py  assistant.py  notifications.py
+│   ├── access.py  schema_description.py  journal.py  dashboards.py  assistant.py  notifications.py
 ├── schema/              # Pydantic request/response models, same split as models/
 │   └── widgets.py       # widget and answer-part specs (mirrored by web/lib/types/widgets.ts)
 ├── crud/                # database access functions, same split as models/
@@ -229,7 +230,10 @@ service/
 │   ├── files.py         # the shared file storage: safe names and paths, streamed uploads
 │   ├── schedule.py      # when a recurring task runs next
 │   ├── attempts.py      # counts sign-in attempts in Redis
-│   ├── sse.py           # SSE response helpers (heartbeats, Last-Event-ID replay)
+│   ├── live.py          # one Redis subscription per process, shared by everyone who follows a run
+│   ├── run_stream.py    # a run's log, then its live events
+│   ├── sse.py           # server-sent events
+│   ├── reader.py        # queries on extracted data, as the read-only role
 │   ├── sql_guard.py     # the SQL check (§6.3): one SELECT, allowed tables and functions
 │   ├── query_builder.py # widget query spec → SQLAlchemy Core
 │   └── pagination.py
@@ -842,7 +846,8 @@ Every value can be traced to its run and source (spec 10):
 - **Run → source.** `runs.source_id` → `sources`: the file path or URL, `sha256`, the time it was retrieved, and a snapshot.
 - **Snapshots** are content-addressed (`snapshots/<sha256>`) and never change, so an audit can open exactly what the agent read (`GET /api/sources/{id}/snapshot`, admins only).
 - **Converted sections** are kept beside the snapshot (`snapshots/<sha256>.sections.json`) and never replaced either. A resumed run and `read_source` use them instead of converting again, and a section number keeps meaning the same text even if the converter changes later.
-- `GET /api/data/{table_id}/rows/{row_id}/provenance?column=…` returns the run (its ID, task, number and time), the source, and the section with its pages. It is open to anyone who can see the table, so every user sees the source, where in it the value was, and the run (spec 10). Admins also get a link to the run's page, because `/runs` is admin-only, and any revision of the value that is waiting for approval, with a link to it.
+- **Renamed columns.** The journal holds the names columns had at the time, so the service works out what a column was called when each update was made, from the renames since then and the rollbacks that undid them.
+- `GET /api/data/{table_id}/rows/{row_id}/provenance?column_id=…` returns the run (its ID, task, number and time), the source, and the section with its pages. It is open to anyone who can see the table, so every user sees the source, where in it the value was, and the run (spec 10). Admins also get a link to the run's page, because `/runs` is admin-only, and any revision of the value that is waiting for approval, with a link to it.
 
 ---
 
@@ -1229,11 +1234,11 @@ All routes are under `/api`. OpenAPI docs are at `/api/docs`.
 | Search | `GET /search?q=`: data tables (by title, name and description) and dashboards; for admins also tasks, and runs by task and number ("bulletin 148") | everyone, filtered by access |
 | Files | `POST /files` (upload), `GET /files?status=unhandled`, `PATCH /files/{id}` (ignore) | admin |
 | Tasks | `GET, POST /tasks`, `GET, PATCH, DELETE /tasks/{id}` | admin |
-| Runs | `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/events`, `GET /runs/{id}/stream` (SSE), `POST /runs/{id}/cancel`, `POST /runs/{id}/rerun`, `GET /sources/{id}/snapshot` | admin |
+| Runs | `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/events`, `GET /runs/{id}/rows` (the latest rows it stored), `GET /runs/{id}/stream` (SSE), `POST /runs/{id}/cancel`, `POST /runs/{id}/rerun`, `GET /sources/{id}/snapshot` | admin |
 | Rollbacks | `POST /runs/{id}/rollbacks`, `GET /rollbacks/{id}`, `POST /rollbacks/{id}/confirm`, `POST /rollbacks/{id}/cancel` | admin |
 | Approvals | `GET /approvals`, `GET /approvals/{id}`, `POST /approvals/{id}/decisions` | admin |
-| Catalogue | `GET /catalogue?q=`, `GET /catalogue/{table_id}` (with related tables), `GET /catalogue/{table_id}/view`, `PATCH /catalogue/{table_id}` (visibility: admin) | everyone, filtered by access |
-| Data | `GET /data/{table_id}/rows?after=&limit=`, `POST /data/query`, `GET /data/{table_id}/rows/{row_id}/provenance` | everyone, filtered by access |
+| Catalogue | `GET /catalogue?q=&task_id=`, `GET /catalogue/{table_id}` (with related tables), `GET /catalogue/{table_id}/view`, `PATCH /catalogue/{table_id}` (visibility: admin) | everyone, filtered by access |
+| Data | `GET /data/{table_id}/rows?after=&limit=`, `POST /data/query`, `GET /data/{table_id}/rows/{row_id}/provenance?column_id=` | everyone, filtered by access |
 | Access | `GET /access` (explorers and their grants), `GET, PUT /access/{user_id}` (table IDs) | admin |
 | Dashboards | `GET, POST /dashboards`, `GET, PATCH, DELETE /dashboards/{id}`, `POST, PATCH, DELETE /dashboards/{id}/widgets[/{wid}]`, `POST /dashboards/{id}/publish` (admin) | everyone, by ownership |
 | Assistant | `GET, POST /conversations`, `GET /conversations/{id}`, `POST /conversations/{id}/messages` (SSE), `POST /messages/{id}/parts/{n}/pin` | everyone, by ownership |
@@ -1250,11 +1255,13 @@ All routes are under `/api`. OpenAPI docs are at `/api/docs`.
 
 **Rollbacks.** A run has one open rollback at a time. `GET /rollbacks/{id}` returns the plan with its digest, and confirming sends the digest back: if the plan changed since the admin saw it, the answer is 409. `GET /runs/{id}` holds the approval the run waits for, its latest rollback and `is_partly_rolled_back`.
 
+**Tables.** A table is "filled by" the tasks whose runs wrote rows to it, leaving out runs that were rolled back. Rows are counted exactly up to 50,000; past that the catalogue shows PostgreSQL's own estimate and says so. Numbers with decimals are sent as text, so none are lost. A query that meets a table the agent is changing at that moment answers 409 with `table_changed`. `PUT /access/{user_id}` replaces what an explorer was given, but leaves a grant to a removed table alone, so that rolling the removal back also brings back who could see it.
+
 **Ownership.** Personal dashboards and conversations belong to their owner: any other user, admins included, gets 404. Shared dashboards are readable by everyone (filtered by access), and only admins can edit, unpublish or delete them. Widget and pin endpoints check the parent dashboard or conversation the same way. Tables are addressed by ID rather than name, so a rename never breaks a link.
 
 ### 6.3 Data access control (spec 12)
 
-One function, `allowed_tables(user)`, decides what a user can see. Admins and the superuser see every table that hasn't been removed. Explorers see tables whose `visibility` is `all`, plus the tables granted to them. A new table's visibility comes from `system_settings.new_table_visibility` when it is created.
+One function, `allowed_tables` (`crud/access.py`), decides what a user can see, and every route that returns extracted data takes its answer as a dependency (`api/allowed.py`). Admins and the superuser see every table that hasn't been removed. Explorers see tables whose `visibility` is `all`, plus the tables granted to them. A new table's visibility comes from `system_settings.new_table_visibility` when it is created.
 
 `visibility = all` means every explorer. There are no per-explorer exceptions: to hide a table from some explorers, an admin sets it to `granted` and grants it to the others.
 

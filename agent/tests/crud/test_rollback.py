@@ -25,7 +25,6 @@ from crud.rows import (
     insert_rows,
     preview_delete,
     preview_update,
-    value_provenance,
 )
 from crud.schema_description import find_drift, load_schema, render_json_schema
 from runtime import Runtime, unit_of_work
@@ -323,13 +322,10 @@ def test_the_plan_says_what_will_be_reverted(store: Store) -> None:
     }
 
 
-def test_reverted_changes_are_marked_and_no_longer_explain_values(
-    store: Store, postgresql: Connection
-) -> None:
+def test_reverted_changes_are_marked(store: Store, postgresql: Connection) -> None:
     run = store.run()
     store.update(run, "exchange_rates", {"currency": "USD"}, kes_per_unit=1)
     store.change(run, "add_column", "add", f"{RATE_COLUMNS}/note", NOTE)
-    row = next(r for r in store.rows("exchange_rates") if r["currency"] == "USD")
 
     store.roll_back(run)
 
@@ -339,9 +335,6 @@ def test_reverted_changes_are_marked_and_no_longer_explain_values(
             [run],
         ).fetchone()
         assert marked == (1, 1)
-    with unit_of_work(store.runtime) as work:
-        source = value_provenance(work, "exchange_rates", row["_row_id"], "kes_per_unit")
-    assert str(source.run_id) == row["_run_id"]
 
 
 # --- Later runs ----------------------------------------------------------------------------

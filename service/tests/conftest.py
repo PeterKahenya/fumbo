@@ -27,6 +27,7 @@ from pytest_postgresql import factories
 from alembic import command
 from config import Settings
 from security import create_token, hash_password
+from seed import EXPLORER, GRANTED_EXPLORER, World, build_world
 from tests.doubles import RecordingSender
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -241,6 +242,33 @@ async def explorer(app: FastAPI, add_person: AddPerson) -> AsyncIterator[httpx.A
     """A browser signed in as an explorer."""
     async with make_client(app) as opened:
         sign_in(opened, add_person("explorer", email="explorer@example.com"))
+        yield opened
+
+
+@pytest.fixture
+def world(postgresql: Connection, files_root: Path) -> World:
+    """The seed world, built in this test's database. Everyone's password is `PASSWORD`."""
+    return build_world(
+        owner_url=database_url(postgresql, "fumbo_owner"),
+        agent_url=database_url(postgresql, "fumbo_agent"),
+        files_root=files_root,
+        password_hash=PASSWORD_HASH,
+    )
+
+
+@pytest.fixture
+async def with_access(app: FastAPI, world: World) -> AsyncIterator[httpx.AsyncClient]:
+    """A browser signed in as the explorer who may see Domestic debt."""
+    async with make_client(app) as opened:
+        sign_in(opened, Person(world.people[GRANTED_EXPLORER], GRANTED_EXPLORER, "explorer"))
+        yield opened
+
+
+@pytest.fixture
+async def without_access(app: FastAPI, world: World) -> AsyncIterator[httpx.AsyncClient]:
+    """A browser signed in as an explorer who sees only what every explorer can."""
+    async with make_client(app) as opened:
+        sign_in(opened, Person(world.people[EXPLORER], EXPLORER, "explorer"))
         yield opened
 
 

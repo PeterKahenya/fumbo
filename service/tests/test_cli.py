@@ -1,10 +1,13 @@
 """The commands run beside the service (architecture §6.1)."""
 
+from pathlib import Path
+
 import pytest
 
 from cli import main
 from security import verify_password
 from tests.conftest import Connection, database_url
+from tests.factories import value_of
 
 PASSWORD = "correct horse battery staple"
 
@@ -102,3 +105,42 @@ def test_bootstrap_says_so_when_the_email_belongs_to_someone_else(
         main(["bootstrap"])
 
     assert "already belongs to another user" in capsys.readouterr().out
+
+
+@pytest.fixture
+def seeding(
+    environment: pytest.MonkeyPatch, postgresql: Connection, files_root: Path
+) -> pytest.MonkeyPatch:
+    environment.setenv("ENVIRONMENT", "development")
+    environment.setenv("AGENT_DATABASE_URL", database_url(postgresql, "fumbo_agent"))
+    environment.setenv("FILES_ROOT", str(files_root))
+    environment.setenv("SEED_PASSWORD", PASSWORD)
+    return environment
+
+
+@pytest.mark.usefixtures("seeding", "restore_root_logging")
+def test_seed_fills_a_new_fumbo_and_keeps_its_superuser(postgresql: Connection) -> None:
+    main(["bootstrap"])
+
+    main(["seed"])
+
+    superusers = [email for email, role, _ in _users(postgresql) if role == "superuser"]
+    assert superusers == ["jane@example.com"]
+    assert value_of(postgresql, "SELECT count(*) FROM data.exchange_rates") > 0
+
+
+@pytest.mark.usefixtures("restore_root_logging")
+def test_seed_is_refused_in_production_and_in_a_fumbo_in_use(
+    seeding: pytest.MonkeyPatch, postgresql: Connection
+) -> None:
+    seeding.setenv("ENVIRONMENT", "production")
+    with pytest.raises(SystemExit):
+        main(["seed"])
+    assert _users(postgresql) == []
+
+    seeding.setenv("ENVIRONMENT", "development")
+    main(["seed"])
+    before = _users(postgresql)
+    with pytest.raises(SystemExit):
+        main(["seed"])
+    assert _users(postgresql) == before

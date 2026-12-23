@@ -71,11 +71,24 @@ class BootstrapSettings(BaseSettings):
     superuser_password: NewPassword | None = None
 
 
+class SeedSettings(BaseSettings):
+    """What `cli.py seed` reads from the environment."""
+
+    model_config = SettingsConfigDict(frozen=True, hide_input_in_errors=True, env_ignore_empty=True)
+
+    environment: Environment
+    migration_database_url: PostgresDsn
+    agent_database_url: PostgresDsn
+    files_root: Path
+    seed_password: NewPassword
+    """What everyone in the seed world signs in with."""
+
+
 def load_settings[S: BaseSettings](kind: type[S]) -> S:
     """Read settings from the environment.
 
     Args:
-        kind: Which settings: `Settings` or `BootstrapSettings`.
+        kind: Which settings, such as `Settings`.
 
     Returns:
         The validated settings.

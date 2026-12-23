@@ -7,7 +7,20 @@ from fastapi import APIRouter, Depends, FastAPI
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from api import approvals, auth, files, health, notifications, rollbacks, runs, tasks, users
+from api import (
+    access,
+    approvals,
+    auth,
+    catalogue,
+    data,
+    files,
+    health,
+    notifications,
+    rollbacks,
+    runs,
+    tasks,
+    users,
+)
 from api import settings as settings_api
 from celery_client import CelerySender, create_celery
 from config import Settings, load_settings
@@ -78,6 +91,9 @@ def create_app(
         runs,
         approvals,
         rollbacks,
+        access,
+        catalogue,
+        data,
         notifications,
     ):
         api.include_router(area.router)

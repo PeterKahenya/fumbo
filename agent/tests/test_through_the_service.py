@@ -19,13 +19,14 @@ from celery import Celery
 from celery.contrib.testing.worker import start_worker
 
 import main
-import tasks.approvals
-import tasks.rollback
 import tasks.runs  # noqa: F401 - registers the runs tasks with the app
+from crud.schema_description import find_drift
 from main import create_app
-from runtime import CelerySender, RedisPublisher, Runtime, install_runtime
+from runtime import CelerySender, RedisPublisher, Runtime, install_runtime, unit_of_work
+from tasks.rollback import plan_run_rollback, run_rollback
 from tests.agent_helpers import call, playing, turn
 from tests.conftest import RATES_URL, SERVICE_DIR, Connection, database_url
+from tests.factories import insert_row
 from tests.structure_helpers import CURRENCIES_TABLE
 
 # A Redis database of its own, because the other worker tests empty their queues.
@@ -155,7 +156,17 @@ def test_an_admin_creates_a_task_approves_its_table_and_rolls_the_run_back(
         log = stream.read().decode()  # it ends with the run
     assert "Stored two currencies." in log
     assert log.endswith('event: end\ndata: {"status": "completed"}\n\n')
-    assert _codes(postgresql) == [("EUR",), ("USD",)]
+
+    [table] = admin.get("/catalogue").json()["tables"]
+    assert (table["title"], table["visibility"], table["row_count"]) == ("Currencies", "granted", 2)
+    assert [task["name"] for task in table["filled_by"]] == ["Currencies"]
+    page = admin.get(f"/data/{table['id']}/rows").json()
+    [column], [first, _] = page["columns"], page["rows"]
+    assert first["values"] in (["USD"], ["EUR"])
+    came_from = admin.get(
+        f"/data/{table['id']}/rows/{first['id']}/provenance", params={"column_id": column["id"]}
+    ).json()
+    assert (came_from["run"]["id"], came_from["section"]["index"]) == (run["id"], 1)
 
     rollback = admin.post(f"{run_path}/rollbacks").json()
     rollback_path = f"/rollbacks/{rollback['id']}"
@@ -169,7 +180,42 @@ def test_an_admin_creates_a_task_approves_its_table_and_rolls_the_run_back(
     assert postgresql.execute("SELECT to_regclass('data.currencies')").fetchone() == (None,)
 
 
-def _codes(postgresql: Connection) -> list[tuple[Any, ...]]:
-    rows = postgresql.execute("SELECT code FROM data.currencies ORDER BY 1").fetchall()
-    postgresql.commit()
-    return rows
+def test_the_services_seed_world_is_one_the_agent_can_work_with(
+    postgresql: Connection, runtime: Runtime
+) -> None:
+    environment = {name: value for name, value in os.environ.items() if name != "VIRTUAL_ENV"} | {
+        "ENVIRONMENT": "development",
+        "MIGRATION_DATABASE_URL": database_url(postgresql, "fumbo_owner"),
+        "AGENT_DATABASE_URL": database_url(postgresql, "fumbo_agent"),
+        "FILES_ROOT": str(runtime.settings.files_root),
+        "SEED_PASSWORD": PASSWORD,
+    }
+    subprocess.run(
+        ["uv", "run", "--locked", "python", "cli.py", "seed"],  # noqa: S607 - uv is on the PATH
+        cwd=SERVICE_DIR,
+        env=environment,
+        check=True,
+    )
+
+    with unit_of_work(runtime) as work:
+        assert find_drift(work.connection, work.tables) == []
+    # Its latest run can be undone, and then the one before.
+    for number, tables_left in ((147, 4), (146, 0)):
+        row = postgresql.execute(
+            "SELECT id FROM management.runs WHERE number = %s", [number]
+        ).fetchone()
+        assert row is not None
+        rollback = insert_row(
+            postgresql,
+            "rollbacks",
+            {"run_id": row[0], "confirmed_at": "2026-12-19T00:00:00Z"},
+        )
+        assert plan_run_rollback(runtime, rollback)
+        postgresql.execute("UPDATE management.rollbacks SET confirmed_at = now()")
+        postgresql.commit()
+        assert run_rollback(runtime, rollback)
+        left = postgresql.execute(
+            "SELECT count(*) FROM pg_tables WHERE schemaname = 'data'"
+        ).fetchone()
+        assert left == (tables_left,)
+        postgresql.commit()

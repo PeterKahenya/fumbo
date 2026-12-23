@@ -1,5 +1,6 @@
 """The ORM models: the single definition of the management schema (architecture §4.2)."""
 
+from models.access import TableGrant
 from models.approvals import Approval, Operation
 from models.base import Base
 from models.journal import RowChange, SchemaChange
@@ -25,6 +26,7 @@ __all__ = [
     "SchemaChange",
     "Source",
     "SystemSettings",
+    "TableGrant",
     "Task",
     "User",
 ]

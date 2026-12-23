@@ -20,7 +20,6 @@ from crud.rows import (
     preview_update,
     query_data,
     search_rows,
-    value_provenance,
 )
 from runtime import Runtime, unit_of_work
 from tests.conftest import ConnectAs, Connection
@@ -744,41 +743,6 @@ def test_previews_and_applied_updates_write_values_events(
     ]
     assert payloads[0]["revised"] == 2
     assert payloads[1]["waiting_for_approval"] == 2
-
-
-# --- Provenance ----------------------------------------------------------------------------
-
-
-def test_a_values_run_is_the_inserting_run_until_a_later_update_changes_it(
-    postgresql: Connection, runtime: Runtime, run_id: UUID
-) -> None:
-    _insert(runtime, run_id, USD_RATES[:1], section=1)
-    row_id = postgresql.execute("SELECT _row_id FROM data.exchange_rates").fetchone()[0]  # type: ignore[index]
-    later = insert_run(postgresql, insert_task(postgresql), status="running")
-
-    with unit_of_work(runtime) as work:
-        assert value_provenance(work, "exchange_rates", row_id, "kes_per_unit") == (run_id, 1)
-        preview = preview_update(
-            work,
-            later,
-            "exchange_rates",
-            _usd_filter(),
-            {"kes_per_unit": 130},
-            revision=True,
-            section=2,
-            sections=SECTIONS,
-        )
-    with unit_of_work(runtime) as work:
-        apply_update(work, later, preview)
-
-    with unit_of_work(runtime) as work:
-        assert value_provenance(work, "exchange_rates", row_id, "kes_per_unit") == (later, 2)
-        assert value_provenance(work, "exchange_rates", row_id, "currency") == (run_id, 1)
-
-
-def test_a_row_that_is_not_stored_has_no_provenance(runtime: Runtime, run_id: UUID) -> None:
-    with pytest.raises(RowError, match="no row 999"), unit_of_work(runtime) as work:
-        value_provenance(work, "exchange_rates", 999, "currency")
 
 
 def test_deleting_a_row_others_refer_to_is_refused_plainly(runtime: Runtime, run_id: UUID) -> None:
