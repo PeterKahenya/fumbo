@@ -12,7 +12,9 @@ export const ADMIN = "brian.otieno@example.com";
 export const GRANTED_EXPLORER = "cynthia.mwangi@example.com";
 export const EXPLORER = "daudi.kiptoo@example.com";
 
-export const PASSWORD = process.env.E2E_PASSWORD ?? "only-for-browser-tests";
+/** Everyone's password in this stack. `make e2e-stack` makes up a new one each time. */
+export const PASSWORD = process.env.E2E_PASSWORD ?? "";
+if (!PASSWORD) throw new Error("Run the browser tests with `make e2e-stack e2e`.");
 
 const ORIGIN = process.env.E2E_BASE_URL ?? "http://localhost:3200";
 const FILES = process.env.E2E_FILES ?? "../.data/e2e";

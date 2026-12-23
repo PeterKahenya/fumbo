@@ -1,6 +1,7 @@
 # The end-to-end stack: the production images with scripted models, for the browser tests in
 # web/e2e. It keeps nothing, and runs apart from the development stack in compose.yaml.
 #   make -C web e2e-stack e2e
+# `make e2e-stack` makes up a password for each stack, so that none is written down here.
 
 name: fumbo-e2e
 
@@ -13,10 +14,10 @@ x-environment: &environment
   REDIS_URL: redis://redis:6379/0
   FILES_ROOT: /srv/fumbo/files
   PUBLIC_BASE_URL: http://localhost:3200
-  JWT_SECRET: only-for-the-browser-tests-0000000000
+  JWT_SECRET: ${E2E_PASSWORD-}
   SUPERUSER_EMAIL: amina.wanjiru@example.com
-  SUPERUSER_PASSWORD: only-for-browser-tests
-  SEED_PASSWORD: only-for-browser-tests
+  SUPERUSER_PASSWORD: ${E2E_PASSWORD-}
+  SEED_PASSWORD: ${E2E_PASSWORD-}
   ASSISTANT_MODEL: fake:/srv/fumbo/models
   EXTRACTION_MODEL: fake:/srv/fumbo/models
   OPENAI_API_KEY: ""
@@ -29,7 +30,7 @@ x-environment: &environment
 services:
   db:
     image: postgres:18
-    environment: { POSTGRES_DB: fumbo, POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres }
+    environment: { POSTGRES_DB: fumbo, POSTGRES_USER: postgres, POSTGRES_PASSWORD: "${E2E_PASSWORD-}" }
     tmpfs: ["/var/lib/postgresql"]
     volumes: ["./deploy/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro"]
     healthcheck: { test: pg_isready -h 127.0.0.1 -U postgres -d fumbo, interval: 2s, retries: 30 }
