@@ -70,7 +70,7 @@ export function UsersScreen() {
           <Icon name="users" size={15} />
           <span>
             {settings.self_signup_enabled
-              ? "Self sign-up is on: people can create their own accounts, which start as explorers with no tables."
+              ? "Self sign-up is on: people can create their own accounts, which start as explorers. They see only the tables open to everyone until access is granted."
               : "Self sign-up is off: only you can add people."}
           </span>
           <Link href="/settings" className="ml-auto text-on-surface hover:underline">

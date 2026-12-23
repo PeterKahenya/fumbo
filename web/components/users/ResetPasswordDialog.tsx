@@ -17,10 +17,14 @@ export function ResetPasswordDialog({ person, onClose, onReset }: ResetPasswordD
     setPassword((await resetPassword(person.id)).temporary_password);
     void onReset();
   });
+  /** Close it, but not while the only showing of the new password is on its way. */
+  const close = () => {
+    if (!isBusy) onClose();
+  };
   return (
     <Dialog
       title={`Reset password for ${person.name}?`}
-      onClose={onClose}
+      onClose={close}
       actions={
         password ? (
           <Button variant="primary" onClick={onClose}>
@@ -28,7 +32,9 @@ export function ResetPasswordDialog({ person, onClose, onReset }: ResetPasswordD
           </Button>
         ) : (
           <>
-            <Button onClick={onClose}>Cancel</Button>
+            <Button disabled={isBusy} onClick={close}>
+              Cancel
+            </Button>
             <Button variant="danger" disabled={isBusy} onClick={run}>
               Reset password
             </Button>

@@ -93,6 +93,23 @@ test("deleting says what stays, and which run finishes first", async () => {
   expect(push).toHaveBeenCalledWith("/tasks");
 });
 
+test("deleting says which waiting runs are cancelled, and which one goes on", async () => {
+  vi.mocked(getRuns).mockResolvedValue({
+    runs: [
+      makeListedRun({ id: uuid(150), number: 150, status: "queued" }),
+      makeListedRun({ id: uuid(149), number: 149, status: "running" }),
+    ],
+    counts: { completed: 48, queued: 1, running: 1 },
+    next: null,
+  });
+  renderAs("admin", <TaskScreen id={id} />);
+  await screen.findByRole("link", { name: "#150" });
+  await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText(/The run that is waiting to start is cancelled/)).toBeVisible();
+  expect(dialog.getByText(/The run in progress \(#149\) finishes first/)).toBeVisible();
+});
+
 test("editing starts from what's stored", async () => {
   vi.mocked(changeTask).mockResolvedValue(makeTask({ name: "Weekly bulletin" }));
   renderAs("admin", <TaskScreen id={id} />);

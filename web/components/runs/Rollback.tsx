@@ -9,7 +9,7 @@ import { Loading, Problem } from "@/components/ui/states";
 import { cancelRollback, confirmRollback } from "@/lib/api/rollbacks";
 import { useAction } from "@/lib/hooks/useAction";
 import { isGoing, useRollback } from "@/lib/hooks/useRollback";
-import type { RollbackPlan } from "@/lib/types/rollbacks";
+import type { Rollback, RollbackPlan } from "@/lib/types/rollbacks";
 import type { Run } from "@/lib/types/runs";
 import { countOf, formatDateTime } from "@/lib/utils/format";
 import { keptWords, revertWords } from "@/lib/utils/rollback-words";
@@ -40,11 +40,17 @@ export function RollbackDialog({ run, rollbackId, onClose, onSettled }: Rollback
   });
   const drop = useAction(async () => cancelRollback(rollbackId));
   const digest = rollback?.plan_digest ?? null;
-  const plan = rollback?.status === "awaiting_confirmation" ? rollback.plan : null;
+  const elsewhere = rollback && settledElsewhere(rollback);
+  const plan = rollback?.status === "awaiting_confirmation" && !elsewhere ? rollback.plan : null;
 
-  function close(): void {
+  async function close(): Promise<void> {
+    // Once dropping it was refused they've read why, and closing only closes.
+    if (!elsewhere && rollback?.status !== "failed" && !drop.problem && !(await drop.run())) {
+      await mutate();
+      return;
+    }
+    onSettled();
     onClose();
-    void drop.run().then(onSettled);
   }
 
   return (
@@ -54,7 +60,9 @@ export function RollbackDialog({ run, rollbackId, onClose, onSettled }: Rollback
       onClose={close}
       actions={
         <>
-          <Button onClick={close}>Keep the data</Button>
+          <Button disabled={drop.isBusy} onClick={close}>
+            {elsewhere || drop.problem ? "Done" : "Keep the data"}
+          </Button>
           <Button
             variant="danger"
             icon="undo"
@@ -68,10 +76,14 @@ export function RollbackDialog({ run, rollbackId, onClose, onSettled }: Rollback
     >
       <div className="flex flex-col gap-lg">
         <p className="text-on-surface-muted">
-          Rolling back puts the data back the way it was before run #{run.number}. This is recorded
-          in the run&apos;s log.
+          {plan?.blocked.length
+            ? `Rolling back undoes what run #${run.number} changed, except what later runs need.`
+            : `Rolling back puts the data back the way it was before run #${run.number}.`}{" "}
+          This is recorded in the run&apos;s log.
         </p>
-        {plan ? (
+        {elsewhere ? (
+          <p>{elsewhere}</p>
+        ) : plan ? (
           <>
             <Plan plan={plan} />
             {plan.reverts.length > 0 && (
@@ -95,10 +107,20 @@ export function RollbackDialog({ run, rollbackId, onClose, onSettled }: Rollback
         ) : (
           <Loading rows={3} label="Working out what it would undo" />
         )}
-        <Problem error={confirm.problem} />
+        <Problem error={confirm.problem ?? drop.problem} />
       </div>
     </Dialog>
   );
+}
+
+/** Say what someone else did with a rollback that was open here. */
+function settledElsewhere({ status, confirmed_at }: Rollback): string | null {
+  if (status === "cancelled")
+    return "Someone closed this rollback, so nothing was undone. Close this and start again if you still want it.";
+  if (status === "completed") return "This run has already been rolled back.";
+  if (status === "running" || (status === "awaiting_confirmation" && confirmed_at))
+    return "Someone confirmed this rollback, and it has already started.";
+  return null;
 }
 
 function Plan({ plan }: { plan: RollbackPlan }) {
@@ -176,8 +198,14 @@ function Note({ children }: { children: ReactNode }) {
   );
 }
 
+type RollbackBannerProps = {
+  run: Run;
+  /** Open the plan of a rollback that nobody has confirmed as it is now. */
+  onLook: () => void;
+};
+
 /** How a run's latest rollback went, or how it's going. */
-export function RollbackBanner({ run }: { run: Run }) {
+export function RollbackBanner({ run, onLook }: RollbackBannerProps) {
   const { data: rollback } = useRollback(run.rollback?.id ?? null);
   if (!rollback) return null;
   if (isGoing(rollback) && rollback.status !== "planning") {
@@ -186,6 +214,17 @@ export function RollbackBanner({ run }: { run: Run }) {
         {rollback.status === "running"
           ? "The data is being put back. This page follows it."
           : "It starts as soon as no run of this task is going."}
+      </Banner>
+    );
+  }
+  if (rollback.status === "awaiting_confirmation") {
+    return (
+      <Banner title="The rollback isn't confirmed">
+        Nothing was undone. What it would undo may have changed since it was planned, so it has to
+        be looked at again.
+        <Button className="mt-md" onClick={onLook}>
+          Look again
+        </Button>
       </Banner>
     );
   }

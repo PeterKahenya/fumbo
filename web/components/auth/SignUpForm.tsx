@@ -29,7 +29,7 @@ export function SignUpForm() {
       <p className="mt-xs mb-2xl text-on-surface-subtle">
         You&apos;ll start as an explorer. An admin decides which data tables you can see.
       </p>
-      <form noValidate onSubmit={onSubmit} className="flex flex-col gap-xl">
+      <form method="post" noValidate onSubmit={onSubmit} className="flex flex-col gap-xl">
         <TextField
           label="Full name"
           name="name"

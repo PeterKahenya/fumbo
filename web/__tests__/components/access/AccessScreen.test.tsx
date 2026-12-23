@@ -85,3 +85,13 @@ test("without explorers or tables, it says what is missing", async () => {
   renderAs("admin", <AccessScreen />);
   expect(await screen.findByText("No explorers yet")).toBeVisible();
 });
+
+test("saving doesn't give back what another admin took away meanwhile", async () => {
+  const auctions = makeTable({ id: uuid(210), title: "Auctions", visibility: "granted" });
+  vi.mocked(getTables).mockResolvedValue([rates, debt, auctions]);
+  renderAs("admin", <AccessScreen />);
+  await userEvent.click(await box("David Kamau", "Auctions"));
+  vi.mocked(getAccess).mockResolvedValue([grace, { ...david, table_ids: [] }]);
+  await userEvent.click(screen.getByRole("button", { name: "Save access" }));
+  expect(setAccess).toHaveBeenCalledExactlyOnceWith(david.id, [auctions.id]);
+});

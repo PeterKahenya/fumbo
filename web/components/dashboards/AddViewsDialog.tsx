@@ -33,18 +33,23 @@ export function AddViewsDialog({ onClose, table, dashboard, onAdded }: AddViewsD
   const [chosenTable, setChosenTable] = useState("");
   const [chosenDashboard, setChosenDashboard] = useState("");
   const [name, setName] = useState("");
+  /** The dashboard that was made here, so that trying again doesn't make a second one. */
+  const [made, setMade] = useState<Pick<DashboardSummary, "id" | "title"> | null>(null);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
 
   const source = table ?? tables?.find(({ id }) => id === chosenTable);
   const { data: view, error, mutate } = useTableView(source?.id ?? null);
   const own = dashboards?.filter(({ scope, table_id }) => scope === "personal" && !table_id) ?? [];
-  const target = dashboard ?? own.find(({ id }) => id === chosenDashboard);
+  const target = dashboard ?? made ?? own.find(({ id }) => id === chosenDashboard);
   const isReady = picked.size > 0 && source && (target || name.trim());
 
   const { run, isBusy, problem } = useAction(async () => {
     const on = target ?? (await createDashboard(name.trim()));
-    if (!target) setChosenDashboard(on.id); // trying again mustn't make a second one
-    for (const added of toAdd(source!, view?.widgets ?? [], picked)) await addWidget(on.id, added);
+    if (!target) setMade(on);
+    for (const [key, widget] of toAdd(source!, view?.widgets ?? [], picked)) {
+      await addWidget(on.id, widget);
+      setPicked((now) => new Set([...now].filter((id) => id !== key)));
+    }
     await onAdded?.();
     showToast(`Added to ${on.title}.`);
     onClose();
@@ -107,7 +112,7 @@ export function AddViewsDialog({ onClose, table, dashboard, onAdded }: AddViewsD
             <Pick label="All its rows" isOn={picked.has(ALL_ROWS)} onFlip={() => flip(ALL_ROWS)} />
           </fieldset>
         )}
-        {!dashboard && own.length > 0 && (
+        {!dashboard && !made && own.length > 0 && (
           <SelectField
             label="Dashboard"
             value={chosenDashboard}
@@ -137,13 +142,19 @@ export function AddViewsDialog({ onClose, table, dashboard, onAdded }: AddViewsD
 
 const isRows = (spec: unknown): boolean => widgetSpec.safeParse(spec).data?.kind === "raw_rows";
 
-function toAdd(table: TableRef, widgets: Widget[], picked: ReadonlySet<string>): NewWidget[] {
-  const added = widgets.flatMap(({ id, title, spec }): NewWidget[] => {
+/** The widgets to add, each with what was picked for it. */
+function toAdd(
+  table: TableRef,
+  widgets: Widget[],
+  picked: ReadonlySet<string>,
+): [string, NewWidget][] {
+  const added = widgets.flatMap(({ id, title, spec }): [string, NewWidget][] => {
     const checked = widgetSpec.safeParse(spec);
-    return picked.has(id) && checked.success ? [{ title, spec: checked.data }] : [];
+    return picked.has(id) && checked.success ? [[id, { title, spec: checked.data }]] : [];
   });
   if (picked.has(ALL_ROWS)) {
-    added.push({ title: table.title, spec: { kind: "raw_rows", table_id: table.id } });
+    const spec = { kind: "raw_rows", table_id: table.id } as const;
+    added.push([ALL_ROWS, { title: table.title, spec }]);
   }
   return added;
 }

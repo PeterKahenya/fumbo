@@ -52,10 +52,11 @@ beforeEach(() => {
   vi.mocked(getPartData).mockResolvedValue(makeResult());
   vi.mocked(getTables).mockResolvedValue([makeTable(), bills]);
   vi.mocked(getDashboards).mockResolvedValue([]);
-  vi.mocked(askQuestion).mockImplementation((_, __, onEvent) => {
+  vi.mocked(askQuestion).mockImplementation((_, __, onEvent, signal) => {
     say = onEvent;
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       finish = resolve;
+      signal?.addEventListener("abort", () => reject(new Error("Stopped")));
     });
   });
 });
@@ -141,7 +142,6 @@ test("an answer can be stopped, and its question asked again", async () => {
     makeConversation({ messages: [makeQuestion("And the pound?")] }),
   );
   await userEvent.click(screen.getByRole("button", { name: "Stop" }));
-  finish();
   expect(await screen.findByText("This question has no answer.")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Ask again" }));
   expect(askQuestion).toHaveBeenCalledTimes(2);
@@ -270,4 +270,13 @@ test("a conversation that isn't there says so", async () => {
   );
   renderAs("explorer", <AskScreen conversationId={C} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("That conversation doesn't exist.");
+});
+
+test("a new question's page doesn't show what is being answered elsewhere", async () => {
+  const { unmount } = renderAs("explorer", <AskScreen conversationId={C} />);
+  await userEvent.type(await screen.findByRole("textbox"), "And the pound?{Enter}");
+  unmount();
+  renderAs("explorer", <AskScreen />);
+  expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("Ask about the data");
+  expect(screen.queryByText("And the pound?")).not.toBeInTheDocument();
 });

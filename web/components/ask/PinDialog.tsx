@@ -41,9 +41,9 @@ type PinDialogProps = { messageId: string; index: number; onClose: () => void };
 export function PinDialog({ messageId, index, onClose }: PinDialogProps) {
   const canShare = isAdmin(useSession());
   const { data: dashboards, error, mutate } = useDashboards();
-  const [picked, setPicked] = useState(0);
+  const [pickedId, setPickedId] = useState<string | null>();
   const targets = dashboards && targetsOf(dashboards, canShare);
-  const target = targets?.[picked];
+  const target = pickedId === undefined ? targets?.[0] : targets?.find(({ id }) => id === pickedId);
 
   const { run, isBusy, problem } = useAction(async ({ id, title }: Target) => {
     await pinPart(messageId, index, id);
@@ -76,16 +76,16 @@ export function PinDialog({ messageId, index, onClose }: PinDialogProps) {
           {(all) => (
             <fieldset className="flex flex-col gap-md">
               <legend className="sr-only">Dashboard</legend>
-              {all.map(({ id, title, about }, place) => (
+              {all.map(({ id, title, about }) => (
                 <label
                   key={id ?? "new"}
-                  className={`flex cursor-pointer items-center gap-[10px] rounded-md border px-lg py-[10px] ${place === picked ? "border-accent bg-accent-tint" : "border-line bg-surface-inset hover:bg-surface-card"}`}
+                  className={`flex cursor-pointer items-center gap-[10px] rounded-md border px-lg py-[10px] ${id === target?.id ? "border-accent bg-accent-tint" : "border-line bg-surface-inset hover:bg-surface-card"}`}
                 >
                   <input
                     type="radio"
                     name="dashboard"
-                    checked={place === picked}
-                    onChange={() => setPicked(place)}
+                    checked={id === target?.id}
+                    onChange={() => setPickedId(id)}
                     className="accent-accent"
                   />
                   <span className="min-w-0">

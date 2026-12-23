@@ -32,10 +32,14 @@ export function AddUserDialog({ onClose, onAdded }: AddUserDialogProps) {
       void onAdded();
     },
   });
+  /** Close it, but not while the only showing of the password is on its way. */
+  const close = () => {
+    if (!isBusy) onClose();
+  };
   return (
     <Dialog
       title="Add a user"
-      onClose={onClose}
+      onClose={close}
       actions={
         added ? (
           <Button variant="primary" onClick={onClose}>
@@ -43,7 +47,9 @@ export function AddUserDialog({ onClose, onAdded }: AddUserDialogProps) {
           </Button>
         ) : (
           <>
-            <Button onClick={onClose}>Cancel</Button>
+            <Button disabled={isBusy} onClick={close}>
+              Cancel
+            </Button>
             <Button type="submit" form={formId} variant="primary" disabled={isBusy}>
               Add user
             </Button>

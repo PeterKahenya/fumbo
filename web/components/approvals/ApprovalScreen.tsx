@@ -56,10 +56,12 @@ type ReviewProps = {
 
 function Review({ approval, onDecide }: ReviewProps) {
   const { run, operations, seconds_left, status } = approval;
-  const [pickedId, setPickedId] = useState<string | null>(null);
+  // What someone is reading only changes when they ask: another admin may decide it meanwhile,
+  // and the next change mustn't slip under their pointer.
+  const [pickedId, setPickedId] = useState(() => operations.find(isUndecided)?.id);
   const { run: send, isBusy, problem, clear } = useAction(onDecide);
-  const current =
-    operations.find(({ id }) => id === pickedId) ?? operations.find(isUndecided) ?? operations[0];
+  const current = operations.find(({ id }) => id === pickedId) ?? operations[0];
+  const next = operations.find((one) => isUndecided(one) && one !== current);
   const decided = operations.filter((operation) => !isUndecided(operation)).length;
   const isOpen = status === "pending";
 
@@ -119,11 +121,23 @@ function Review({ approval, onDecide }: ReviewProps) {
                   key={current.id}
                   isBusy={isBusy}
                   onDecide={async (decision) => {
-                    if (await send(current.id, decision)) setPickedId(null);
+                    if (await send(current.id, decision)) setPickedId(next?.id);
                   }}
                 />
               ) : (
-                <WhatWasDecided operation={current} />
+                <div className="flex flex-wrap items-start justify-between gap-lg">
+                  <WhatWasDecided operation={current} />
+                  {isOpen && next && (
+                    <Button
+                      onClick={() => {
+                        setPickedId(next.id);
+                        clear();
+                      }}
+                    >
+                      Next change
+                    </Button>
+                  )}
+                </div>
               )}
             </div>
           </section>
@@ -139,7 +153,7 @@ function Closed({ approval: { status, operations, run } }: { approval: Approval 
     status === "timed_out"
       ? `Nobody decided in time, so ${many === 1 ? "the change counts" : "what was left counts"} as rejected`
       : status === "cancelled"
-        ? "The run was cancelled before anyone decided"
+        ? `The run was cancelled before ${operations.some(({ status }) => status === "approved" || status === "rejected") ? "everything was" : "anyone"} decided`
         : `${many === 1 ? "Decided" : many === 2 ? "Both decided" : `All ${many} decided`}. The run is carrying on`;
   return (
     <section

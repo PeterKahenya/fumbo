@@ -156,7 +156,7 @@ function TaskPage({ task, onEdit, onChanged }: TaskPageProps) {
             router.push("/tasks");
           }}
         >
-          <DeleteWords task={task} runCount={runs && totalOf(runs)} />
+          <DeleteWords task={task} runs={runs} />
         </ConfirmDialog>
       )}
     </Page>
@@ -234,17 +234,25 @@ function TaskRuns({ list }: { list: RunList }) {
   );
 }
 
-function DeleteWords({ task, runCount }: { task: Task; runCount: number | undefined }) {
-  const current = task.latest_run;
-  const kept = runCount ? `Its ${countOf(runCount, "run")}, their logs` : "Its runs, their logs";
+function DeleteWords({ task, runs }: { task: Task; runs: RunList | undefined }) {
+  const count = runs && totalOf(runs);
+  const kept = count ? `Its ${countOf(count, "run")}, their logs` : "Its runs, their logs";
+  const waiting = runs?.counts.queued ?? 0;
+  const latest = [...(runs?.runs ?? []), ...(task.latest_run ? [task.latest_run] : [])];
+  const current = latest.find(({ status }) => isActive(status) && status !== "queued");
   return (
     <>
       <p>
         {task.name} will stop running. {kept}, and all the data it stored stay exactly as they are.
       </p>
-      {current && isActive(current.status) && current.status !== "queued" && (
-        <p>The run in progress (#{current.number}) finishes first.</p>
+      {waiting > 0 && (
+        <p>
+          {waiting === 1
+            ? "The run that is waiting to start is cancelled."
+            : `The ${waiting} runs that are waiting to start are cancelled.`}
+        </p>
       )}
+      {current && <p>The run in progress (#{current.number}) finishes first.</p>}
     </>
   );
 }

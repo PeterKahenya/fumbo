@@ -48,3 +48,8 @@ test("what the service finds wrong is shown at its field", async () => {
   await fillIn("a long password");
   expect(await screen.findByRole("alert")).toHaveTextContent("Someone already uses that email.");
 });
+
+test("a form sent before the page is ready keeps passwords out of the address", () => {
+  const { container } = render(<SignUpForm />);
+  expect(container.querySelector("form")).toHaveAttribute("method", "post");
+});

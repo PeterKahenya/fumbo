@@ -205,3 +205,30 @@ test("a question about the table can be asked from its page", async () => {
     `/interact?table=${uuid(200)}`,
   );
 });
+
+test("trying again adds only what is missing, to the dashboard that was made", async () => {
+  vi.mocked(getTableView).mockResolvedValue(
+    makeDashboard({ widgets: [makeWidget(), makeWidget({ id: uuid(302), title: "Lowest rate" })] }),
+  );
+  vi.mocked(createDashboard).mockResolvedValue(makeDashboard({ title: "FX desk", widgets: [] }));
+  vi.mocked(addWidget)
+    .mockResolvedValueOnce(makeWidget())
+    .mockRejectedValueOnce(new ApiError(0, "unreachable", "No connection."))
+    .mockResolvedValue(makeWidget());
+  renderAs("explorer", <TableScreen id={id} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Add to a dashboard" }));
+  const dialog = within(screen.getByRole("dialog"));
+  await userEvent.click(await dialog.findByRole("checkbox", { name: "Mean rate over time" }));
+  await userEvent.click(dialog.getByRole("checkbox", { name: "Lowest rate" }));
+  await userEvent.type(dialog.getByLabelText("Name of the new dashboard"), "FX desk");
+  await userEvent.click(dialog.getByRole("button", { name: "Add 2 views" }));
+  expect(await dialog.findByText("No connection.")).toBeVisible();
+  await userEvent.click(dialog.getByRole("button", { name: "Add 1 view" }));
+  expect(await screen.findByText("Added to FX desk.")).toBeVisible();
+  expect(createDashboard).toHaveBeenCalledOnce();
+  expect(vi.mocked(addWidget).mock.calls.map(([, widget]) => widget.title)).toEqual([
+    "Mean rate over time",
+    "Lowest rate",
+    "Lowest rate",
+  ]);
+});

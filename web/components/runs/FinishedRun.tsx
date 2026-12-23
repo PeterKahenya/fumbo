@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Page } from "@/components/shell/Page";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -46,6 +46,15 @@ export function FinishedRun({ run, onChange }: { run: Run; onChange: () => void 
     setOpenedId(rollback && isOpen ? rollback.id : (await planRollback(run.id)).id),
   );
   const isRollingBack = !!rollback && isGoing(rollback) && rollback.status !== "planning";
+  const readAgain = useEffectEvent(() => {
+    onChange();
+    void events.mutate();
+  });
+  const wasRollingBack = useRef(false);
+  useEffect(() => {
+    if (wasRollingBack.current && !isRollingBack) readAgain(); // its status and log are new
+    wasRollingBack.current = isRollingBack;
+  }, [isRollingBack]);
   const canRollBack = run.status !== "rolled_back" && run.started_at !== null && !isRollingBack;
   const at = run.started_at ?? run.queued_at;
 
@@ -84,7 +93,7 @@ export function FinishedRun({ run, onChange }: { run: Run; onChange: () => void 
             : "It never started, so nothing changed."}
         </p>
       )}
-      <RollbackBanner run={run} />
+      {!openedId && <RollbackBanner run={run} onLook={undo.run} />}
       {run.summary && (
         <>
           <Totals report={run.summary} />

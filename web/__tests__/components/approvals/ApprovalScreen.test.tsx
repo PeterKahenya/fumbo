@@ -1,6 +1,6 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ApprovalScreen } from "@/components/approvals/ApprovalScreen";
 import { decide, getApproval } from "@/lib/api/approvals";
 import { ApiError } from "@/lib/api/client";
@@ -32,6 +32,9 @@ const show = (...operations: Operation[]) => {
 };
 const click = (name: string) => userEvent.click(screen.getByRole("button", { name }));
 
+afterEach(() => {
+  vi.useRealTimers();
+});
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(getSettings).mockResolvedValue(makeSettings());
@@ -189,4 +192,42 @@ test("one that timed out can't be decided any more", async () => {
   renderAs("admin", <ApprovalScreen id={id} />);
   expect(await screen.findByText(/Nobody decided in time/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Approve change" })).not.toBeInTheDocument();
+});
+
+test("the change someone is reading stays when another admin decides it first", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const first = makeOperation();
+  const second = makeOperation({ id: uuid(93), kind: "delete_rows", preview: { count: 2 } });
+  show(first, second);
+  await screen.findByText("0 of 2 decided");
+  const reading = screen.getByRole("heading", { name: /^Correct 4 rows/ });
+  vi.mocked(getApproval).mockResolvedValue(
+    makeApproval({
+      operations: [{ ...first, status: "approved", decided_by: "Brian Otieno" }, second],
+    }),
+  );
+  await act(() => vi.advanceTimersByTimeAsync(11_000));
+  expect(await screen.findByText("1 of 2 decided")).toBeVisible();
+  expect(reading).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Approve change" })).not.toBeInTheDocument();
+  await click("Next change");
+  expect(screen.getByRole("heading", { name: "Delete 2 rows from Exchange rates" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Approve change" })).toBeVisible();
+});
+
+test("a run cancelled after some were decided doesn't say nobody decided", async () => {
+  vi.mocked(getApproval).mockResolvedValue(
+    makeApproval({
+      status: "cancelled",
+      seconds_left: null,
+      operations: [
+        makeOperation({ status: "approved" }),
+        makeOperation({ id: uuid(93), status: "cancelled" }),
+      ],
+    }),
+  );
+  renderAs("admin", <ApprovalScreen id={id} />);
+  expect(
+    await screen.findByText("The run was cancelled before everything was decided"),
+  ).toBeVisible();
 });

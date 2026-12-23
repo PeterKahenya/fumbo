@@ -37,7 +37,7 @@ export function ChangePasswordForm({ isTemporary }: { isTemporary: boolean }) {
           ? "Your password is a temporary one from your superuser. Pick a new one to carry on."
           : "You'll be signed out everywhere else."}
       </p>
-      <form noValidate onSubmit={onSubmit} className="flex flex-col gap-xl">
+      <form method="post" noValidate onSubmit={onSubmit} className="flex flex-col gap-xl">
         <TextField
           label={currentLabel}
           name="current_password"

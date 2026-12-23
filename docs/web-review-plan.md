@@ -43,7 +43,8 @@ The browser tests need a new stack each time, because the first one sets Fumbo u
 | 5 | Pages for admins don't exist for anyone else | `(admin)/layout.tsx`; the service refuses the data anyway | `spec-01-sign-in` |
 | 6 | Nobody sees a stored table or column name, or a "null" | The words in `lib/utils/` | `expectNoStoredNames` and `expectPlainText` in the browser tests |
 | 7 | Components use the design's tokens, not colours of their own | `globals.css` | `design-tokens.test.ts`, `lint-rules.test.ts` |
-| 8 | The main screens meet WCAG 2.1 AA, as far as axe can tell | The components in `components/ui/` | `accessibility.spec.ts` |
+| 8 | What someone is reading doesn't change under their pointer when another admin acts | `ApprovalScreen.tsx`, `Rollback.tsx` | `the change someone is reading stays when another admin decides it first` |
+| 9 | The main screens meet WCAG 2.1 AA, as far as axe can tell | The components in `components/ui/` | `accessibility.spec.ts` |
 
 ## 3. The phases
 
@@ -72,4 +73,12 @@ The browser tests need a new stack each time, because the first one sets Fumbo u
 
 - **No real model has written what these screens show.** Long answers and odd layouts were only tried with scripted ones.
 - **Only Chromium** was used, in the browser tests and by hand. Nobody has listened to it with a screen reader.
+- **What explorers may learn about hidden tables and tasks** isn't settled: [issue 27](https://github.com/PeterKahenya/fumbo/issues/27).
+- **Small things the last review found, left as they are:**
+  - Why a question failed is shown in whichever conversation is open.
+  - An approval from long ago still says that its run "is carrying on".
+  - Changing a task to run once starts it on saving, while the page says changes apply from the next run.
+  - A column's "Added by" date is when its run was queued, not when the column was added.
+  - The list of tasks reads the history of every table each time, so it slows down as runs pile up.
+- **Two admins saving access for the same explorer within the same moment** can still undo each other. Each save reads what is stored right before it writes.
 - **Very large dashboards and very long run logs** weren't measured.

@@ -46,12 +46,13 @@ export function AskScreen({ conversationId, tableId }: AskScreenProps) {
   const { data: tables } = useTables();
   const live = useAssistantStore((store) => store.live);
   const problem = useAssistantStore((store) => store.problem);
-  const ask = useAsk(id);
+  const send = useAsk(id);
+  const [hasAsked, setHasAsked] = useState(false);
   const [pinning, setPinning] = useState<{ messageId: string; index: number } | null>(null);
   useTableInDraft(tableId, tables);
 
-  // Without a conversation yet, what is being answered is the question that starts one.
-  const isHere = live && (id ? live.conversationId === id : isAnswering(live));
+  // Without a conversation yet, only a question asked here is the one that starts it.
+  const isHere = live && (id ? live.conversationId === id : hasAsked && isAnswering(live));
   const said = withLive(conversation?.messages ?? [], isHere ? live : null);
   const now = isHere && isAnswering(live) ? live : null;
   const title = conversation?.title || (isHere && live.question) || "Ask about the data";
@@ -63,6 +64,10 @@ export function AskScreen({ conversationId, tableId }: AskScreenProps) {
     : now
       ? []
       : startersFrom(tables ?? []);
+  function ask(question: Question): Promise<void> {
+    setHasAsked(true);
+    return send(question);
+  }
   const pin = (messageId: string, index: number) => setPinning({ messageId, index });
 
   return (
@@ -170,9 +175,12 @@ function useTableInDraft(tableId: string | undefined, tables: TableRef[] | undef
   const setDraft = useAssistantStore((store) => store.setDraft);
   const table = tables?.find(({ id }) => id === tableId);
   const [id, title] = [table?.id, table?.title];
+  const [before] = useState(() => useAssistantStore.getState().draft);
   useEffect(() => {
-    if (id && title) setDraft({ text: `@${title} `, tables: [{ id, title }] });
-  }, [id, title, setDraft]);
+    if (!id || !title) return;
+    if (useAssistantStore.getState().draft !== before) return; // they've begun to type
+    setDraft({ text: `@${title} `, tables: [{ id, title }] });
+  }, [id, title, before, setDraft]);
 }
 
 /** Keep the end of a conversation in view as it grows, unless someone has scrolled away. */

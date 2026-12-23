@@ -12,6 +12,7 @@ import { useAction } from "@/lib/hooks/useAction";
 import { useRunCounts } from "@/lib/hooks/useRuns";
 import { useSession } from "@/lib/providers/AppProviders";
 import { isAdmin } from "@/lib/types/auth";
+import { showToast } from "@/lib/stores/ui-store";
 import { goTo } from "@/lib/utils/navigate";
 import { ROLE_NAMES } from "@/lib/utils/words";
 
@@ -80,8 +81,9 @@ export function Sidebar() {
   const { run, isBusy } = useAction(logout);
 
   async function signOut(): Promise<void> {
-    await run();
-    goTo("/login"); // even if the service can't be reached: they asked to leave
+    if (await run()) goTo("/login");
+    // Leaving anyway would look signed out while the next person here still gets in.
+    else showToast("You're still signed in: Fumbo can't be reached. Try again.");
   }
   return (
     <nav

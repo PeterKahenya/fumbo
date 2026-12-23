@@ -63,3 +63,8 @@ test("someone who chose their own password before is asked for that one", () => 
   render(<ChangePasswordForm isTemporary={false} />);
   expect(screen.getByLabelText("Current password")).toBeVisible();
 });
+
+test("a form sent before the page is ready keeps passwords out of the address", () => {
+  const { container } = render(<ChangePasswordForm isTemporary />);
+  expect(container.querySelector("form")).toHaveAttribute("method", "post");
+});

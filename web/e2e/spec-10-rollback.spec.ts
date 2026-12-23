@@ -29,8 +29,10 @@ test("what a later run needs stays until that run is rolled back too", async ({ 
 
   await rollBack(page, rates);
   await expect(page.getByText(/^Rolled back by Brian Otieno/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Roll back run" })).toHaveCount(0);
   await rollBack(page, currency);
   await expect(page.getByText(/^Rolled back by Brian Otieno/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Roll back run" })).toHaveCount(0);
 
   await page.goto("/runs");
   await expect(page.getByRole("row", { name: /Swedish krona/ })).toContainText("Rolled back");

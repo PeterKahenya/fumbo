@@ -21,7 +21,12 @@ type Form<Name extends string> = {
   problem: ApiError | null;
 };
 
-/** Check a form's text fields, send them, and put each problem at its field. */
+/**
+ * Check a form's text fields, send them, and put each problem at its field.
+ *
+ * A form with a password needs `method="post"`: sent before the page is ready, the browser would
+ * otherwise put what was typed in the address.
+ */
 export function useForm<Name extends string>({
   fields,
   check,

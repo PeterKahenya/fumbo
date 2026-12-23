@@ -1411,7 +1411,7 @@ The agent creates notifications for each active admin, including the superuser, 
 ### 7.3 Charts and generated interface
 
 - Widgets render through `components/dashboards/WidgetCard`. Their specs are checked with zod when they arrive, and `components/charts/Chart` picks what to draw (line, area, bar, scatter, heatmap or a table).
-- Generated interface parts go through `components/generated/registry.ts`, which maps allowed component names to components and validates their props. Nothing from the model is ever rendered as HTML (`dangerouslySetInnerHTML` is banned by lint rule).
+- Generated interface parts go through `components/generated/registry.tsx`, which maps allowed component names to components and validates their props. Nothing from the model is ever rendered as HTML (`dangerouslySetInnerHTML` is banned by lint rule).
 - `proxy.ts` sets a strict Content-Security-Policy on every page (`default-src 'self'`, `img-src 'self' data:`, `connect-src 'self'`). Next.js writes some scripts into the page itself, so each response carries a new nonce that allows them, and pages are built when they're asked for.
 - Where there is no gateway, `next.config.ts` rewrites `/api/:path*` to `SERVICE_URL`, so the browser always talks to its own origin. `proxy.ts` leaves `/api` alone, or Next.js would hold uploads in memory.
 

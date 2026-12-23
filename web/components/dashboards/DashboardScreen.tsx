@@ -64,7 +64,7 @@ function DashboardPage({ dashboard, reload }: DashboardPageProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [open, setOpen] = useState<"add" | "delete" | null>(null);
   const [range, setRange] = useState<TimeRange>();
-  const { places, problem: unsaved, move, save, forget } = useDashboardStore();
+  const { places, problem: unsaved, move, save, drop, forget } = useDashboardStore();
   const close = () => setOpen(null);
   const isShared = scope === "shared";
 
@@ -81,6 +81,7 @@ function DashboardPage({ dashboard, reload }: DashboardPageProps) {
   );
   const remove = useAction(async (widgetId: string) => {
     await removeWidget(id, widgetId);
+    drop(widgetId);
     await reload();
   });
   const share = useAction(async (isOn: boolean) => {

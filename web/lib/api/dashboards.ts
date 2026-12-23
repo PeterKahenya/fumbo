@@ -36,7 +36,7 @@ export const publishDashboard = (id: string): Promise<Dashboard> =>
 export const unpublishDashboard = (id: string): Promise<void> =>
   send({ method: "post", url: `/dashboards/${id}/unpublish` });
 
-/** Put a widget on a dashboard, below the others. */
+/** Put a widget on a dashboard, where the service finds room for it. */
 export const addWidget = (dashboardId: string, added: NewWidget): Promise<Widget> =>
   request(widget, { method: "post", url: `/dashboards/${dashboardId}/widgets`, data: added });
 

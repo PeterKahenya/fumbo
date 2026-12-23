@@ -71,3 +71,8 @@ test("making an account is offered only when sign-up is open", () => {
   expect(screen.queryByRole("link", { name: "Create an account" })).not.toBeInTheDocument();
   expect(screen.getByText("Need an account? Ask your Fumbo superuser to add you.")).toBeVisible();
 });
+
+test("a form sent before the page is ready keeps the password out of the address", () => {
+  const { container } = render(<LoginForm canSignUp={false} />);
+  expect(container.querySelector("form")).toHaveAttribute("method", "post");
+});

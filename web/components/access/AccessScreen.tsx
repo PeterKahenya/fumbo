@@ -9,7 +9,7 @@ import { Card } from "@/components/ui/Card";
 import { Toggle } from "@/components/ui/fields";
 import { Icon } from "@/components/ui/Icon";
 import { Empty, Loaded, Problem } from "@/components/ui/states";
-import { setAccess } from "@/lib/api/access";
+import { getAccess, setAccess } from "@/lib/api/access";
 import { setVisibility } from "@/lib/api/catalogue";
 import { useAccess } from "@/lib/hooks/useAccess";
 import { useAction } from "@/lib/hooks/useAction";
@@ -99,10 +99,14 @@ function Matrix({ explorers, tables, onSaved }: MatrixProps) {
   const { run, isBusy, problem, clear } = useAction(async () => {
     try {
       // Access first, so that nobody loses a table for a moment while it's being closed.
+      const now = await getAccess(); // another admin may have changed the rest since
       for (const explorer of explorers) {
-        if (!tables.some((table) => isRegranted(explorer, table))) continue;
-        const ids = tables.filter((table) => isGranted(explorer, table)).map(({ id }) => id);
-        await setAccess(explorer.id, ids);
+        const changed = tables.filter((table) => isRegranted(explorer, table));
+        if (!changed.length) continue;
+        const had = now.find(({ id }) => id === explorer.id)?.table_ids ?? [];
+        const kept = had.filter((id) => !changed.some((table) => table.id === id));
+        const given = changed.filter((table) => isGranted(explorer, table)).map(({ id }) => id);
+        await setAccess(explorer.id, [...kept, ...given]);
       }
       for (const table of changedTables) {
         await setVisibility(table.id, isOpen(table) ? "all" : "granted");

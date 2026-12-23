@@ -26,7 +26,7 @@ export function LoginForm({ canSignUp }: { canSignUp: boolean }) {
       <p className="mt-xs mb-2xl text-on-surface-subtle">
         Use the email and password for your Fumbo account.
       </p>
-      <form noValidate onSubmit={onSubmit} className="flex flex-col gap-xl">
+      <form method="post" noValidate onSubmit={onSubmit} className="flex flex-col gap-xl">
         <TextField
           label="Email"
           name="email"

@@ -102,7 +102,7 @@ function SettingsForm({ saved, onSaved }: SettingsFormProps) {
         <Section icon="users" title="Sign-up" hint="Only the superuser can change this.">
           <Switch
             label="Let people create their own accounts"
-            hint="New accounts start as explorers with no tables until access is granted. When off, only you can add people in Users."
+            hint="New accounts start as explorers, who see only the tables open to everyone until access is granted. When off, only you can add people in Users."
             isOn={settings.self_signup_enabled}
             onChange={(isOn) => controls.onChange({ self_signup_enabled: isOn })}
           />

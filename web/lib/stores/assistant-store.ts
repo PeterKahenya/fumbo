@@ -74,6 +74,10 @@ export const useAssistantStore = create<AssistantStore>()((set, get) => {
       }
       try {
         const id = conversationId ?? (await startConversation()).id;
+        if (signal.aborted) {
+          if (!get().draft.text) set({ draft: question }); // it was never sent
+          return;
+        }
         change(() => ({ conversationId: id }));
         onStart?.(id);
         const table_ids = question.tables.map((table) => table.id);

@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { RunScreen } from "@/components/runs/RunScreen";
@@ -239,4 +239,71 @@ test("one that left something behind says what, and which run needs it", async (
   expect(await screen.findByText(/Partly rolled back by Amina Wanjiru/)).toBeVisible();
   expect(screen.getByText(/The Volume traded column of Interbank rates/)).toBeVisible();
   expect(screen.getByRole("link", { name: "CBK weekly bulletin #149" })).toBeVisible();
+});
+
+const going = makeRollback({ status: "running", confirmed_at: "2026-12-18T13:01:00Z" });
+
+test("when a rollback ends, the run and its log are read again", async () => {
+  const ref = { id: uuid(95), status: "running" } as const;
+  vi.mocked(getRun).mockResolvedValue({ ...done, rollback: ref });
+  vi.mocked(getRollback).mockResolvedValue(going);
+  await open();
+  await screen.findByText("Rolling back");
+  vi.mocked(getRun).mockResolvedValue({
+    ...done,
+    status: "rolled_back",
+    rollback: { ...ref, status: "completed" },
+  });
+  vi.mocked(getRollback).mockResolvedValue(makeRollback({ status: "completed" }));
+  await waitFor(() => expect(getRunEvents).toHaveBeenCalledTimes(2), { timeout: 3_000 });
+  expect(await screen.findAllByText(/^Rolled back/)).toHaveLength(2); // its status, and a banner
+  expect(screen.queryByRole("button", { name: "Roll back run" })).not.toBeInTheDocument();
+});
+
+test("a confirmed rollback that would now do something else says nothing was undone", async () => {
+  vi.mocked(getRun).mockResolvedValue({ ...done, rollback: { id: uuid(95), status: "running" } });
+  vi.mocked(getRollback).mockResolvedValue(going);
+  await open();
+  await screen.findByText("Rolling back");
+  vi.mocked(getRollback).mockResolvedValue(makeRollback());
+  expect(
+    await screen.findByText("The rollback isn't confirmed", {}, { timeout: 3_000 }),
+  ).toBeVisible();
+  expect(screen.getByText(/Nothing was undone/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Look again" }));
+  expect(await screen.findByRole("dialog", { name: "Roll back run #148?" })).toBeVisible();
+  expect(planRollback).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["cancelled", null, /Someone closed this rollback/],
+  ["running", "2026-12-18T13:01:00Z", /already started/],
+  ["completed", "2026-12-18T13:01:00Z", /already been rolled back/],
+] as const)(
+  "a rollback that is %s elsewhere is said in the plan",
+  async (status, confirmed_at, words) => {
+    vi.mocked(planRollback).mockResolvedValue(makeRollback());
+    vi.mocked(getRollback).mockResolvedValue(makeRollback({ status, confirmed_at }));
+    await open();
+    await userEvent.click(screen.getByRole("button", { name: "Roll back run" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByText(words)).toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "Done" }));
+    expect(cancelRollback).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  },
+);
+
+test("keeping the data when it's too late says so", async () => {
+  vi.mocked(planRollback).mockResolvedValue(makeRollback());
+  vi.mocked(getRollback).mockResolvedValue(makeRollback());
+  vi.mocked(cancelRollback).mockRejectedValue(
+    new ApiError(409, "already_confirmed", "This rollback has started."),
+  );
+  await open();
+  await userEvent.click(screen.getByRole("button", { name: "Roll back run" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  await dialog.findByRole("checkbox");
+  await userEvent.click(dialog.getByRole("button", { name: "Keep the data" }));
+  expect(await dialog.findByText("This rollback has started.")).toBeVisible();
 });

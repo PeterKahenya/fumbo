@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { Sidebar } from "@/components/shell/Sidebar";
 import { logout } from "@/lib/api/auth";
+import { ApiError } from "@/lib/api/client";
 import { getRuns } from "@/lib/api/runs";
 import { goTo } from "@/lib/utils/navigate";
 import { renderAs } from "../../render";
@@ -53,6 +54,16 @@ test("signing out ends the session and leads to signing in", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
   expect(logout).toHaveBeenCalled();
   expect(goTo).toHaveBeenCalledWith("/login");
+});
+
+test("someone who couldn't be signed out stays, and hears that they're still signed in", async () => {
+  vi.mocked(logout).mockRejectedValueOnce(
+    new ApiError(0, "unreachable", "Fumbo can't be reached."),
+  );
+  renderAs("explorer", <Sidebar />);
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(await screen.findByText(/You're still signed in/)).toBeVisible();
+  expect(goTo).not.toHaveBeenCalled();
 });
 
 test("admins see how many runs are live and how many wait for them", async () => {
