@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 
 from api.allowed import Allowed
-from crud.access import require_table
+from crud.access import change_visibility, require_table
 from crud.catalogue import read_table, search_tables, summarise_tables
 from crud.dashboards import describe_dashboard
 from crud.table_views import open_view
@@ -63,6 +63,5 @@ async def change_table(
     runtime: RuntimeDep,
 ) -> TableOut:
     """Open a table to every explorer, or keep it to those who are given access."""
-    require_table(allowed, table_id).visibility = change.visibility
-    await work.session.flush()
+    await change_visibility(work.session, require_table(allowed, table_id), change.visibility)
     return await read_table(work.session, runtime, user, allowed, table_id)

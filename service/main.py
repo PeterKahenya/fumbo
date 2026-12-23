@@ -13,9 +13,11 @@ from api import (
     approvals,
     auth,
     catalogue,
+    dashboards,
     data,
     files,
     health,
+    home,
     notifications,
     rollbacks,
     runs,
@@ -106,6 +108,8 @@ def create_app(
         access,
         catalogue,
         data,
+        dashboards,
+        home,
         notifications,
     ):
         api.include_router(area.router)

@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from typing import Annotated
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -28,11 +29,14 @@ class SettingsOut(BaseModel):
     email_on_approval_timeout: bool
     email_on_unhandled_file: bool
     new_table_visibility: TableVisibility
+    home_dashboard_id: UUID | None
     updated_at: datetime
 
 
 class SettingsChange(Change):
     """The settings to change. Only the superuser can change `self_signup_enabled`."""
+
+    CAN_BE_EMPTIED = frozenset({"home_dashboard_id"})
 
     self_signup_enabled: bool | None = None
     watch_interval_seconds: (
@@ -46,3 +50,5 @@ class SettingsChange(Change):
     email_on_approval_timeout: bool | None = None
     email_on_unhandled_file: bool | None = None
     new_table_visibility: TableVisibility | None = None
+    home_dashboard_id: UUID | None = None
+    """A shared dashboard; null for none."""

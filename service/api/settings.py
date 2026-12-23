@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends
 
+from crud.dashboards import require_shared
 from crud.settings import get_settings
 from dependencies import CurrentUser, WorkDep, require_role
 from errors import ApiError
@@ -28,6 +29,8 @@ async def change_settings(body: SettingsChange, user: CurrentUser, work: WorkDep
         and user.role != "superuser"
     ):
         raise ApiError(403, "superuser_only", "Only the superuser can open or close sign-up.")
+    if body.home_dashboard_id is not None:
+        await require_shared(work.session, body.home_dashboard_id)
     for name, value in body.changes().items():
         setattr(settings, name, value)
     settings.updated_by = user.id

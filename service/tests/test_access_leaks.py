@@ -6,13 +6,16 @@ that isn't registered fails the build.
 
 from collections.abc import Callable
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
 
 from main import app as the_service
-from seed import World
+from seed import SUPERUSER, World
+from tests.conftest import Connection
 from tests.doubles import ListeningModel, turn
+from tests.factories import insert_row
 from tests.test_route_access import ACCESS, SIGNED_IN, routes_of
 
 SECRETS = (
@@ -25,7 +28,8 @@ SECRETS = (
 )
 """Found only in Domestic debt: its title, columns and values, in lower case."""
 
-type Calls = Callable[[World], list[dict[str, Any]]]
+type Call = dict[str, Any]
+type Calls = Callable[[World], list[Call]]
 
 
 def _every_table(path: str, **params: Any) -> Calls:
@@ -51,6 +55,20 @@ def _provenance(world: World) -> list[dict[str, Any]]:
     ]
 
 
+SHARED = UUID("0198c5a0-0000-7000-8000-00000000da5b")
+WIDGETS = {
+    name: UUID(f"0198c5a0-0000-7000-8000-00000000000{n}")
+    for n, name in enumerate(("currencies", "domestic_debt"))
+}
+
+
+def _widgets(path: str, **more: Any) -> Calls:
+    """Call a route for each widget of the shared dashboard, the hidden one too."""
+    return lambda _: [
+        {"url": path.format(dashboard_id=SHARED, widget_id=id), **more} for id in WIDGETS.values()
+    ]
+
+
 def _query(world: World) -> list[dict[str, Any]]:
     return [
         {
@@ -70,6 +88,16 @@ WITHOUT_DATA = {
     "GET /api/auth/me",
     "POST /api/auth/password",
     "POST /api/auth/logout",
+    # Only the titles of dashboards, which people choose. A table's view that is hidden is
+    # left out, which has its own test.
+    "GET /api/dashboards",
+    # Changes to one's own dashboards answer with what `GET` does.
+    "POST /api/dashboards",
+    "PATCH /api/dashboards/{dashboard_id}",
+    "DELETE /api/dashboards/{dashboard_id}",
+    "POST /api/dashboards/{dashboard_id}/widgets",
+    "PATCH /api/dashboards/{dashboard_id}/widgets/{widget_id}",
+    "DELETE /api/dashboards/{dashboard_id}/widgets/{widget_id}",
 }
 CALLS: dict[str, Calls] = {
     "GET /api/catalogue": lambda _: [
@@ -80,6 +108,14 @@ CALLS: dict[str, Calls] = {
     "GET /api/data/{table_id}/rows": _every_table("/api/data/{table_id}/rows", limit=200),
     "GET /api/data/{table_id}/rows/{row_id}/provenance": _provenance,
     "POST /api/data/query": _query,
+    "GET /api/dashboards/{dashboard_id}": lambda _: [{"url": f"/api/dashboards/{SHARED}"}],
+    "GET /api/dashboards/{dashboard_id}/widgets/{widget_id}/data": _widgets(
+        "/api/dashboards/{dashboard_id}/widgets/{widget_id}/data"
+    ),
+    "GET /api/home": lambda _: [{"url": "/api/home"}],
+    "GET /api/search": lambda _: [
+        {"url": "/api/search", "params": {"q": q}} for q in ("domestic", "holder", "currencies")
+    ],
 }
 
 
@@ -95,6 +131,36 @@ async def _answers(browser: httpx.AsyncClient, route: str, world: World) -> str:
     assert all(answer.status_code < 500 for answer in answers)
     assert any(answer.status_code < 300 for answer in answers)
     return " ".join(answer.text for answer in answers).lower()
+
+
+@pytest.fixture(autouse=True)
+def _shared_dashboard(postgresql: Connection, world: World) -> None:
+    """Lead Home with a dashboard that has a widget on each of two tables, one hidden."""
+    shared = {
+        "id": SHARED,
+        "owner_id": world.people[SUPERUSER],
+        "title": "Macro weekly",
+        "scope": "shared",
+        "published_at": "2026-12-18T00:00:00Z",
+    }
+    insert_row(postgresql, "dashboards", shared)
+    for name, widget_id in WIDGETS.items():
+        table = world.tables[name]
+        select = [{"column_id": str(column_id)} for column_id in table.columns.values()]
+        widget = {
+            "id": widget_id,
+            "dashboard_id": SHARED,
+            "kind": "table",
+            "title": f"Latest of {name.replace('_', ' ')}",
+            "spec": {"kind": "table", "query": {"table_id": str(table.id), "select": select}},
+            "layout": {"x": 0, "y": 0, "w": 6, "h": 5},
+        }
+        insert_row(postgresql, "widgets", widget)
+        postgresql.execute(
+            "INSERT INTO management.widget_tables VALUES (%s, %s)", [widget_id, table.id]
+        )
+    postgresql.execute("UPDATE management.system_settings SET home_dashboard_id = %s", [SHARED])
+    postgresql.commit()
 
 
 @pytest.fixture(autouse=True)

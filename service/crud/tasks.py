@@ -40,9 +40,18 @@ def _latest(run: Run | None) -> LatestRun | None:
     return None if run is None else LatestRun.model_validate(run)
 
 
-async def list_tasks(session: AsyncSession) -> list[TaskSummary]:
-    """Return every task that isn't deleted, by name, with how its latest run went."""
-    rows = await session.execute(_live_tasks().order_by(func.lower(Task.name), Task.id))
+async def list_tasks(session: AsyncSession, *, containing: str = "") -> list[TaskSummary]:
+    """Return every task that isn't deleted, by name, with how its latest run went.
+
+    Args:
+        session: The database session.
+        containing: Only tasks with this in their name.
+    """
+    rows = await session.execute(
+        _live_tasks()
+        .where(Task.name.icontains(containing, autoescape=True))
+        .order_by(func.lower(Task.name), Task.id)
+    )
     return [
         TaskSummary.model_validate(task).model_copy(update={"latest_run": _latest(run)})
         for task, run in rows

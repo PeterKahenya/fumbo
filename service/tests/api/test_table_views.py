@@ -327,3 +327,16 @@ async def test_a_kept_view_of_a_column_that_is_gone_is_left_out(
     postgresql.commit()
 
     assert _titles(await _view(without_access, world, "currencies")) == ["Currencies"]
+
+
+async def test_opening_or_sharing_a_table_does_not_count_as_changing_it(
+    admin: httpx.AsyncClient, world: World, assistant: ListeningModel
+) -> None:
+    path = f"/api/catalogue/{world.tables['currencies'].id}"
+    before = (await admin.get(path)).json()["last_changed_at"]
+    assistant.says(turn("", _suggests(RATES_LINE)))
+
+    await _view(admin, world, "currencies")
+    await admin.patch(path, json={"visibility": "granted"})
+
+    assert (await admin.get(path)).json()["last_changed_at"] == before

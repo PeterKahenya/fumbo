@@ -1,7 +1,7 @@
 """What request bodies share."""
 
 import re
-from typing import Annotated, Any
+from typing import Annotated, Any, ClassVar
 
 from pydantic import (
     AfterValidator,
@@ -9,6 +9,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
+    ValidationInfo,
     field_validator,
 )
 
@@ -70,10 +71,13 @@ class Body(BaseModel):
 class Change(Body):
     """A request to change some fields. A field left out keeps its value."""
 
+    CAN_BE_EMPTIED: ClassVar[frozenset[str]] = frozenset()
+    """The fields that null empties. For the others it's a mistake."""
+
     @field_validator("*", mode="before")
     @classmethod
-    def _refuse_null(cls, value: Any) -> Any:
-        if value is None:
+    def _refuse_null(cls, value: Any, info: ValidationInfo) -> Any:
+        if value is None and info.field_name not in cls.CAN_BE_EMPTIED:
             raise ValueError("Give a value, or leave this out to keep it as it is.")
         return value
 

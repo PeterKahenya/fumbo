@@ -61,13 +61,15 @@ async def create_run(
     return run
 
 
-def _was_rolled_back_in_part() -> ColumnElement[bool]:
+def was_rolled_back_in_part() -> ColumnElement[bool]:
+    """Return the condition that some of a run is undone, and some isn't."""
     # A rollback that left nothing behind gives the run the status `rolled_back`.
     done = exists().where(Rollback.run_id == Run.id, Rollback.status == "completed")
     return done & (Run.status != "rolled_back")
 
 
-def _summary(run: Run, task: Task, is_partly_rolled_back: bool) -> RunSummary:
+def summarise_run(run: Run, task: Task, is_partly_rolled_back: bool) -> RunSummary:
+    """Describe a run as lists show it."""
     return RunSummary(
         id=run.id,
         task=RunTask.of(task),
@@ -100,7 +102,7 @@ async def list_runs(
         before: Only runs made before this one.
         limit: The most runs to return.
     """
-    query = select(Run, Task, _was_rolled_back_in_part()).join(Task, Task.id == Run.task_id)
+    query = select(Run, Task, was_rolled_back_in_part()).join(Task, Task.id == Run.task_id)
     if task_id is not None:
         query = query.where(Run.task_id == task_id)
     if statuses:
@@ -109,7 +111,7 @@ async def list_runs(
         query = query.where(Run.id < before)
     rows = await session.execute(query.order_by(Run.id.desc()).limit(limit + 1))
     page, has_more = cut_page(rows.all(), limit)
-    return [_summary(*row) for row in page], has_more
+    return [summarise_run(*row) for row in page], has_more
 
 
 async def read_run(session: AsyncSession, run_id: UUID) -> RunOut:
@@ -124,7 +126,7 @@ async def read_run(session: AsyncSession, run_id: UUID) -> RunOut:
             select(
                 Run,
                 Task,
-                _was_rolled_back_in_part(),
+                was_rolled_back_in_part(),
                 trigger_user.email,
                 cancel_user.email,
                 original,
@@ -153,7 +155,7 @@ async def read_run(session: AsyncSession, run_id: UUID) -> RunOut:
         select(Rollback).where(Rollback.run_id == run_id).order_by(Rollback.id.desc()).limit(1)
     )
     return RunOut(
-        **dict(_summary(run, task, is_partly_rolled_back)),
+        **dict(summarise_run(run, task, is_partly_rolled_back)),
         triggered_by=triggered_by,
         cancelled_by=cancelled_by,
         rerun_of=RunRef.model_validate(rerun_of) if rerun_of else None,

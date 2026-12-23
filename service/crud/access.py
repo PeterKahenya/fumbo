@@ -3,13 +3,14 @@
 from collections.abc import Collection, Mapping
 from uuid import UUID
 
-from sqlalchemy import Select, delete, or_, select
+from sqlalchemy import Select, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from dependencies import has_role
 from errors import ApiError, invalid, not_found
 from models import DataTable, TableGrant, User
+from models.settings import TableVisibility
 from schema.access import ExplorerAccess
 
 type AllowedTables = Mapping[UUID, DataTable]
@@ -53,6 +54,18 @@ def require_table(allowed: AllowedTables, table_id: UUID) -> DataTable:
     if table is None:
         raise not_found("That table")
     return table
+
+
+async def change_visibility(
+    session: AsyncSession, table: DataTable, visibility: TableVisibility
+) -> None:
+    """Open a table to every explorer, or keep it to those who are given access."""
+    await session.execute(
+        update(DataTable)
+        .where(DataTable.id == table.id)
+        # `updated_at` says when the table itself changed, so this leaves it alone.
+        .values(visibility=visibility, updated_at=DataTable.updated_at)
+    )
 
 
 async def list_explorers(session: AsyncSession) -> list[ExplorerAccess]:

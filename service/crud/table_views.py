@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ValidationError
 from redis.exceptions import RedisError
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -139,9 +139,15 @@ async def _suggest(session: AsyncSession, runtime: Runtime, table: DataTable) ->
 async def _keep(
     session: AsyncSession, table_id: UUID, drafts: list[WidgetDraft], asked_at: datetime
 ) -> None:
-    table = await session.get_one(DataTable, table_id)
-    table.suggested_layout = SuggestedLayout(widgets=drafts).model_dump(mode="json")
-    table.suggested_layout_at = asked_at  # a change made while the model thought counts as newer
+    await session.execute(
+        update(DataTable)
+        .where(DataTable.id == table_id)
+        .values(
+            suggested_layout=SuggestedLayout(widgets=drafts).model_dump(mode="json"),
+            suggested_layout_at=asked_at,  # a change made while the model thought is newer
+            updated_at=DataTable.updated_at,  # says when the table itself changed
+        )
+    )
     await session.commit()
 
 

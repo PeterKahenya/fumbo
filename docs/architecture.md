@@ -714,6 +714,7 @@ erDiagram
         uuid data_table_id FK "set for a table's own view"
         bool is_default "where pinned answers go"
         text title
+        time_range time_range "all, or 1 month to 2 years"
         timestamptz published_at "shared dashboards"
         timestamptz created_at
         timestamptz updated_at
@@ -1240,7 +1241,7 @@ All routes are under `/api`. OpenAPI docs are at `/api/docs`.
 | Catalogue | `GET /catalogue?q=&task_id=`, `GET /catalogue/{table_id}` (with related tables), `GET /catalogue/{table_id}/view` (the user's own view of it), `PATCH /catalogue/{table_id}` (visibility: admin) | everyone, filtered by access |
 | Data | `GET /data/{table_id}/rows?after=&limit=`, `POST /data/query`, `GET /data/{table_id}/rows/{row_id}/provenance?column_id=` | everyone, filtered by access |
 | Access | `GET /access` (explorers and their grants), `GET, PUT /access/{user_id}` (table IDs) | admin |
-| Dashboards | `GET, POST /dashboards`, `GET, PATCH, DELETE /dashboards/{id}`, `POST, PATCH, DELETE /dashboards/{id}/widgets[/{wid}]`, `POST /dashboards/{id}/publish` (admin) | everyone, by ownership |
+| Dashboards | `GET, POST /dashboards`, `GET, PATCH, DELETE /dashboards/{id}`, `POST, PATCH, DELETE /dashboards/{id}/widgets[/{wid}]`, `GET /dashboards/{id}/widgets/{wid}/data?time_range=`, `POST /dashboards/{id}/publish` and `/unpublish` (admin) | everyone, by ownership |
 | Assistant | `GET, POST /conversations`, `GET /conversations/{id}`, `POST /conversations/{id}/messages` (SSE), `POST /messages/{id}/parts/{n}/pin` | everyone, by ownership |
 | Notifications | `GET /notifications`, `GET /notifications/unread-count`, `POST /notifications/{id}/read` | admin |
 | Health | `GET /health` (liveness), `GET /ready` (database and Redis) | anyone |
@@ -1314,6 +1315,9 @@ What runs is the SQL regenerated from the parsed tree, with every table written 
 - Raw rows are paged by keyset on `_row_id`, at most 200 per page.
 - **Starting layout.** The first time a user opens `/visualize/[tableId]`, the service uses `data_tables.suggested_layout`. If there isn't one, or the table's structure has changed since `suggested_layout_at`, it generates one. The LLM gets the table's and related tables' descriptions, column types and row counts, plus a few sample rows from the table itself only, so a widget can't carry values from a related table the viewer can't see. It has 45 s to return widgets, by name. Those that can't be drawn are left out. If none is left, simple rules pick the charts instead, for that user only: a date and a number make a line chart, a category and a number a bar chart, two numbers a scatter plot, the latest value a stat, and there is always a raw-rows table. The layout is filtered to the user's allowed tables, which also leaves out a chart whose title names a hidden one, and saved as their personal dashboard for that table, which they can then rearrange. Viewers who open the same table at once wait for one answer (a Redis lock), and no database connection is held meanwhile.
 - Layout edits are saved as they happen (debounced), so they are still there at the next login. Admins publish shared dashboards, which everyone sees, filtered by access.
+- **Sharing.** `publish` turns an admin's own dashboard into a shared one, and `unpublish` makes it its author's again. A shared dashboard is never anyone's view of a table, or where pinned answers go. Unsharing or deleting the dashboard that leads Home empties that setting. `PATCH /dashboards/{id}` takes new places for any number of widgets, so a drag is one request.
+- **Time range.** Each dashboard keeps one (all time, or 1 month to 2 years back from today). It applies to every widget whose table has a date: the date the widget shows, or else the table's first. A reader can look at another range without changing the dashboard (`?time_range=`).
+- **Home and search.** `GET /home` returns the chosen dashboard, the six tables that changed last and the reader's dashboards, and adds an `admin` part for admins. Explorers' answers don't have that part at all, and their search results have no `tasks` or `runs`.
 
 ### 6.5 AI assistant (spec 14)
 

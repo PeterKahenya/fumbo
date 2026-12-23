@@ -59,7 +59,7 @@ async def summarise_tables(
 ) -> list[TableSummary]:
     """Describe tables with how much they hold, when that last changed, and what fills them."""
     ids = [table.id for table in tables]
-    history = await _read_history(session, ids)
+    history = await read_history(session, ids)
     columns = dict(
         (
             await session.execute(
@@ -90,7 +90,7 @@ async def summarise_tables(
     return summaries
 
 
-async def _read_history(
+async def read_history(
     session: AsyncSession, table_ids: Collection[UUID]
 ) -> dict[UUID, tuple[dict[UUID, TaskRef], datetime]]:
     """Return the tasks whose runs wrote rows to each table, and when one last did.
