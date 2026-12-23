@@ -77,8 +77,8 @@ The tools behind each component in §1. Development runs on Docker Compose (§8)
 
 ### 2.1 web
 
-- **Next.js 16** (App Router), **React 19**, **TypeScript** on Node.js 24 LTS
-- **Tailwind CSS 4**, **ESLint**
+- **Next.js 16** (App Router), **React 19**, **TypeScript 6** on Node.js 24 LTS
+- **Tailwind CSS 4**, **ESLint 9**. Next.js's lint rules don't accept TypeScript 7 or ESLint 10 yet.
 - **zod** for validating API responses, forms and widget specs
 - **zustand** for client state; **SWR** with **axios** for server state
 - **d3**, **react-grid-layout** and **react-markdown** for charts, dashboards and text answers
@@ -1408,7 +1408,8 @@ The agent creates notifications for each active admin, including the superuser, 
 
 - Widgets render through `components/dashboard/WidgetRenderer`, which validates the spec with zod and then picks a chart from `components/charts/` (line, area, bar, scatter, heatmap, stat, sparkline) or a table.
 - Generated interface parts go through `components/generated/registry.ts`, which maps allowed component names to components and validates their props. Nothing from the model is ever rendered as HTML (`dangerouslySetInnerHTML` is banned by lint rule).
-- `next.config.ts` sets a strict Content-Security-Policy (`default-src 'self'`, `img-src 'self' data:`, `connect-src 'self'`) and, in development, rewrites `/api/:path*` to `SERVICE_URL`, so the browser always talks to its own origin.
+- `proxy.ts` sets a strict Content-Security-Policy on every page (`default-src 'self'`, `img-src 'self' data:`, `connect-src 'self'`). Next.js writes some scripts into the page itself, so each response carries a new nonce that allows them, and pages are built when they're asked for.
+- Where there is no gateway, `next.config.ts` rewrites `/api/:path*` to `SERVICE_URL`, so the browser always talks to its own origin. `proxy.ts` leaves `/api` alone, or Next.js would hold uploads in memory.
 
 ---
 

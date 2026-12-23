@@ -1,0 +1,183 @@
+@import "tailwindcss";
+
+/* The tokens of DESIGN.md. A test keeps the two the same. */
+@theme static {
+  --color-*: initial;
+  --radius-*: initial;
+  --text-*: initial;
+
+  --font-sans: var(--font-geist-sans), system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  --color-primary: #efefef;
+  --color-on-primary: #0b0b0b;
+  --color-primary-hover: #ffffff;
+  --color-accent: #338ced;
+  --color-on-accent: #0b0b0b;
+  --color-accent-tint: #338ced26;
+  --color-surface: #0b0b0b;
+  --color-surface-panel: #111111;
+  --color-surface-inset: #121212;
+  --color-surface-row-hover: #141414;
+  --color-surface-card: #171717;
+  --color-surface-card-hover: #1a1a1a;
+  --color-surface-control-hover: #1d1d1d;
+  --color-on-surface: #efefef;
+  --color-on-surface-muted: #b4b4b4;
+  --color-on-surface-subtle: #8a8a8a;
+  --color-line-faint: #1c1c1c;
+  --color-line: #262626;
+  --color-line-strong: #3a3a3a;
+  --color-axis: #474747;
+  --color-gridline: #222222;
+  --color-baseline: #2a2a2a;
+  --color-control-off: #666666;
+  --color-control-border: #666666;
+  --color-scrim: #000000b3;
+  --color-series-1: #338ced;
+  --color-series-2: #e76624;
+  --color-series-3: #00a888;
+  --color-series-4: #d28e05;
+  --color-series-5: #e24d8b;
+  --color-series-6: #0aac23;
+  --color-series-7: #9887ef;
+  --color-series-8: #eb6263;
+  --color-ramp-1: #2066c4;
+  --color-ramp-2: #2e7ad9;
+  --color-ramp-3: #338ced;
+  --color-ramp-4: #6aabf1;
+  --color-ramp-5: #9dc8f7;
+  --color-up: #338ced;
+  --color-down: #eb6263;
+  --color-good: #0aac23;
+  --color-warning: #fbb315;
+  --color-on-warning: #0b0b0b;
+  --color-warning-tint: #fbb31526;
+  --color-serious: #f18a59;
+  --color-critical: #dc3c3d;
+  --color-critical-text: #eb6263;
+  --color-critical-strong: #d13839;
+  --color-on-critical: #ffffff;
+
+  --radius-none: 0px;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-full: 9999px;
+
+  --spacing-xxs: 2px;
+  --spacing-xs: 4px;
+  --spacing-sm: 6px;
+  --spacing-md: 8px;
+  --spacing-lg: 12px;
+  --spacing-xl: 16px;
+  --spacing-2xl: 24px;
+  --spacing-3xl: 32px;
+  --spacing-gutter: 8px;
+  --spacing-section-gap: 18px;
+  --spacing-card-padding: 16px;
+  --spacing-page-padding-x: 28px;
+  --spacing-page-padding-top: 22px;
+  --spacing-page-padding-bottom: 56px;
+  --spacing-header-padding-x: 24px;
+  --spacing-sidebar-width: 224px;
+  --spacing-sidebar-collapsed-width: 56px;
+  --spacing-search-width: 300px;
+  --spacing-control-height: 32px;
+  --spacing-input-height: 36px;
+  --spacing-row-height: 36px;
+  --spacing-row-height-dense: 30px;
+  --spacing-form-max-width: 720px;
+  --spacing-sidebar-collapse-below: 1024px;
+  --spacing-design-width: 1440px;
+
+  --text-headline-display: 28px;
+  --text-headline-display--line-height: 1.15;
+  --text-headline-display--font-weight: 600;
+  --text-headline-display--letter-spacing: -0.025em;
+  --text-headline-lg: 24px;
+  --text-headline-lg--line-height: 1.2;
+  --text-headline-lg--font-weight: 600;
+  --text-headline-lg--letter-spacing: -0.025em;
+  --text-headline-md: 16px;
+  --text-headline-md--line-height: 1.35;
+  --text-headline-md--font-weight: 600;
+  --text-headline-md--letter-spacing: -0.01em;
+  --text-title-sm: 14px;
+  --text-title-sm--line-height: 1.4;
+  --text-title-sm--font-weight: 600;
+  --text-body-md: 14px;
+  --text-body-md--line-height: 1.5;
+  --text-body-md--font-weight: 400;
+  --text-body-sm: 13px;
+  --text-body-sm--line-height: 1.5;
+  --text-body-sm--font-weight: 400;
+  --text-label-md: 13px;
+  --text-label-md--line-height: 1.5;
+  --text-label-md--font-weight: 500;
+  --text-caption: 12px;
+  --text-caption--line-height: 1.45;
+  --text-caption--font-weight: 400;
+  --text-label-sm: 11px;
+  --text-label-sm--line-height: 1.4;
+  --text-label-sm--font-weight: 500;
+  --text-table-header: 11px;
+  --text-table-header--line-height: 1.4;
+  --text-table-header--font-weight: 500;
+  --text-table-header--letter-spacing: 0.04em;
+  --text-eyebrow: 11px;
+  --text-eyebrow--line-height: 1.4;
+  --text-eyebrow--font-weight: 400;
+  --text-eyebrow--letter-spacing: 0.08em;
+  --text-figure-lg: 24px;
+  --text-figure-lg--line-height: 1.2;
+  --text-figure-lg--font-weight: 500;
+  --text-figure-lg--letter-spacing: -0.02em;
+  --text-figure-md: 13px;
+  --text-figure-md--line-height: 1.5;
+  --text-figure-md--font-weight: 400;
+  --text-figure-sm: 11px;
+  --text-figure-sm--line-height: 1.4;
+  --text-figure-sm--font-weight: 400;
+  --text-axis-tick: 10px;
+  --text-axis-tick--line-height: 1.2;
+  --text-axis-tick--font-weight: 400;
+
+  --shadow-tooltip: 0 8px 24px rgb(0 0 0 / 0.5);
+  --shadow-popover: 0 16px 40px rgb(0 0 0 / 0.6);
+  --shadow-dialog: 0 24px 64px rgb(0 0 0 / 0.7);
+}
+
+/* Every figure: Geist Mono with a slashed zero and digits of one width. */
+@utility figure {
+  font-family: var(--font-mono);
+  font-feature-settings: "zero" 1, "tnum" 1;
+}
+
+@layer base {
+  body {
+    background: var(--color-surface);
+    color: var(--color-on-surface);
+    font-family: var(--font-sans);
+    font-size: var(--text-body-md);
+    line-height: var(--text-body-md--line-height);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}

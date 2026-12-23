@@ -14,6 +14,7 @@ __pycache__/
 node_modules/
 .next/
 next-env.d.ts
+*.tsbuildinfo
 
 # Coverage and test output
 .coverage
