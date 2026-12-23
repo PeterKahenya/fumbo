@@ -5,7 +5,7 @@
 
 Fumbo collects data from documents, web pages and other sources, turns it into structured, related tables, and lets people explore it, both visually and by asking questions in plain language.
 
-**Status:** being built. The [functional spec](docs/spec.md), the [architecture](docs/architecture.md), the UI design and the extraction agent are done. The service is in progress, and the web comes after it.
+**Status:** being built. The [functional spec](docs/spec.md), the [architecture](docs/architecture.md), the UI design and the extraction agent are done. The service and the web application work, and are being reviewed.
 
 ![The Fumbo home screen: headline figures, charts and recent activity](design/screens/home.png)
 

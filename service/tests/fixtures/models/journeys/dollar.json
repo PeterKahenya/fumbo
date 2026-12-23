@@ -1,0 +1,69 @@
+{
+  "said": "against the dollar",
+  "turns": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "describe_table",
+          "args": {
+            "table": "exchange_rates"
+          }
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_2",
+          "name": "run_query",
+          "args": {
+            "sql": "SELECT observation_date, avg(kes_per_unit) AS kes_per_dollar FROM exchange_rates WHERE currency = 'USD' GROUP BY observation_date ORDER BY observation_date"
+          }
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_3",
+          "name": "Answer",
+          "args": {
+            "parts": [
+              {
+                "kind": "text",
+                "text": "The shilling has been **steady** against the dollar since September."
+              },
+              {
+                "kind": "metric",
+                "items": [
+                  {
+                    "label": "In September",
+                    "value": "129.30"
+                  },
+                  {
+                    "label": "In December",
+                    "value": "130.09"
+                  }
+                ]
+              },
+              {
+                "kind": "chart",
+                "title": "Shillings per US dollar",
+                "sql": "SELECT observation_date, avg(kes_per_unit) AS kes_per_dollar FROM exchange_rates WHERE currency = 'USD' GROUP BY observation_date ORDER BY observation_date",
+                "chart": "line",
+                "x": "observation_date",
+                "y": [
+                  "kes_per_dollar"
+                ]
+              }
+            ],
+            "follow_ups": [
+              "Who holds the domestic debt?"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

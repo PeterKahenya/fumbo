@@ -169,12 +169,14 @@ web/
 │   ├── healthz/route.ts
 │   ├── (public)/login/page.tsx
 │   ├── (public)/signup/page.tsx
+│   ├── (standalone)/             # signed in, without the shell: setup/  change-password/
 │   └── (app)/                    # signed-in area; layout.tsx is the shell
 │       ├── layout.tsx  page.tsx
-│       ├── setup/  visualize/  visualize/[tableId]/  dashboards/  dashboards/[dashboardId]/
+│       ├── visualize/  visualize/[tableId]/  dashboards/  dashboards/[dashboardId]/
 │       ├── interact/  interact/[conversationId]/
-│       ├── tasks/  tasks/new/  tasks/[taskId]/  runs/  runs/[runId]/
-│       └── approvals/  approvals/[approvalId]/  access/  settings/  users/  change-password/
+│       └── (admin)/              # not found for anyone else
+│           ├── tasks/  tasks/new/  tasks/[id]/  runs/  runs/[id]/
+│           └── approvals/  approvals/[id]/  access/  settings/  users/
 ├── components/                   # shareable components
 │   ├── ui/                       # buttons, dialogs, forms, data table, toasts
 │   ├── charts/                   # d3-based charts
@@ -1397,7 +1399,7 @@ The agent creates notifications for each active admin, including the superuser, 
 | `/settings` | admin | 4, 2 | System settings, including the home dashboard; the sign-up toggle is shown to the superuser only |
 | `/users` | superuser | 2 | Add users, change roles, reset passwords; a temporary password is shown once |
 
-`proxy.ts` sends visitors without a session cookie to `/login`. The `(app)/layout.tsx` server component calls `/api/auth/me` (forwarding the cookie), sends admins to `/setup` until setup is complete (spec 3), and builds the navigation for the user's role. The header's search box calls `GET /search` and shows each kind of result in its own group. The service enforces all of this again.
+`proxy.ts` sends visitors without a session cookie to `/login`. The `(app)/layout.tsx` server component calls `/api/auth/me` (forwarding the cookie), sends admins to `/setup` until setup is complete (spec 3), and builds the navigation for the user's role. Pages for admins answer "not found" to anyone else. The header's search box calls `GET /search` and shows each kind of result in its own group. The service enforces all of this again.
 
 ### 7.2 State and data
 
@@ -1474,7 +1476,11 @@ docker compose run --rm worker uv run pytest
 ```
 
 ```bash
-cd web && npm run test:run && npm run test:e2e
+cd web && make check
+```
+
+```bash
+cd web && make e2e-stack e2e e2e-down
 ```
 
 ---
@@ -1591,7 +1597,7 @@ The `fumbo-files` PersistentVolumeClaim (ReadWriteMany: NFS, EFS, Azure Files or
 The web application follows the [Next.js testing guide](https://nextjs.org/docs/app/guides/testing):
 
 - **Vitest** for units and components, with `vitest.config.mts` using `@vitejs/plugin-react` and `vite-tsconfig-paths`, and `environment: "jsdom"`. Tests live in `web/__tests__/`. Vitest can't render async Server Components, and jsdom doesn't run App Router navigation, so those are covered by Playwright instead.
-- **Playwright** for end-to-end tests in `web/e2e/`, run against a production build (`next build` then `next start`, or the standalone server) as Next.js recommends. Its `webServer` setting starts the app, and in CI the rest of the stack runs in Compose.
+- **Playwright** for end-to-end tests in `web/e2e/`, run against a production build (`next build` then `next start`, or the standalone server) as Next.js recommends. They run against the production images in `compose.e2e.yaml`, with scripted models. Each Playwright run needs a new stack: first the setup journey on an empty Fumbo, then the seed world, then the other journeys.
 - Scripts: `"test": "vitest"`, `"test:run": "vitest run"`, `"test:e2e": "playwright test"`, `"lint": "eslint"`, `"typecheck": "tsc --noEmit"`.
 
 The Python applications use pytest against a real PostgreSQL (pytest-postgresql). Migrations are applied once per test session, and each test runs in a transaction that is rolled back afterwards.
@@ -1616,10 +1622,10 @@ GitHub Actions (`.github/workflows/ci.yml`) runs on every pull request. These ar
 |---|---|
 | `service` | `ruff check`, `ruff format --check`, `mypy`, `pytest --cov` (which starts its own PostgreSQL 18), including `alembic check` (no migration missing) |
 | `agent` | `ruff check`, `ruff format --check`, `mypy`, `pytest --cov` (which starts its own PostgreSQL 18 and applies the service's migrations, because the agent reflects the management tables) |
-| `security` | `pip-audit` for both Python applications, and `npm audit --omit=dev --audit-level=high` once the web exists. GitHub's dependency review needs Advanced Security on a private repository, so it isn't used |
+| `security` | `pip-audit` for both Python applications, and `npm audit --omit=dev --audit-level=high` for the web. GitHub's dependency review needs Advanced Security on a private repository, so it isn't used |
 | `docs` | Renders every Mermaid block in `docs/` with mermaid-cli, so a broken diagram fails the build |
-| `web` | `npm ci`, `eslint`, `tsc --noEmit`, `vitest run`, `next build` |
-| `e2e` | Build the `prod` images, `docker compose up` with fake models, `npx playwright install --with-deps`, `playwright test` |
+| `web` | `make check`: `eslint`, `tsc --noEmit`, `vitest run --coverage` (at least 85% of `web/lib`), `next build` |
+| `e2e` | `make e2e-stack` (builds the `prod` images and starts `compose.e2e.yaml` with scripted models), then `make e2e` (`playwright test`) |
 | `images` (main only) | Build and push the three images tagged with the git SHA |
 
 The evals (§10.1) run on a schedule and before each release, because they call a real provider.

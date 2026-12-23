@@ -1,0 +1,26 @@
+{
+  "said": "Task: Swedish krona",
+  "turns": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_20",
+          "name": "insert_rows",
+          "args": {
+            "table": "currencies",
+            "source_section": 1,
+            "rows": [
+              {
+                "code": "SEK",
+                "name": "Swedish krona"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "content": "The krona is stored."
+    }
+  ]
+}

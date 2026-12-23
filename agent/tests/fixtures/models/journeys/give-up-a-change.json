@@ -1,0 +1,47 @@
+{
+  "said": "Task: Livestock by county",
+  "turns": [
+    {
+      "content": "These are counts of animals.",
+      "tool_calls": [
+        {
+          "id": "call_5",
+          "name": "create_table",
+          "args": {
+            "operation": {
+              "op": "add",
+              "path": "/properties/livestock",
+              "value": {
+                "name": "livestock",
+                "title": "Livestock",
+                "description": "How many animals are kept, one row per county.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "county": {
+                      "type": "string",
+                      "x-primary-key": true,
+                      "title": "County",
+                      "description": "The county's name."
+                    },
+                    "cattle": {
+                      "type": "integer",
+                      "title": "Cattle",
+                      "description": "How many cattle."
+                    }
+                  }
+                }
+              }
+            },
+            "reason": "Nothing stored holds livestock yet.",
+            "source_section": 1
+          }
+        }
+      ]
+    },
+    {
+      "content": "I left the counts out, as you asked."
+    }
+  ]
+}

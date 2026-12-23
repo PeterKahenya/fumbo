@@ -189,7 +189,11 @@ export function Choices<T extends string | number>({
             />
             <span className={look === "cards" ? "block font-medium" : ""}>{option.label}</span>
             {option.hint && (
-              <span className="block text-caption text-on-surface-subtle">{option.hint}</span>
+              <span
+                className={`block text-caption ${isChosen ? "text-on-surface-muted" : "text-on-surface-subtle"}`}
+              >
+                {option.hint}
+              </span>
             )}
           </label>
         );

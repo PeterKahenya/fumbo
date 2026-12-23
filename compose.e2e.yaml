@@ -1,0 +1,90 @@
+# The end-to-end stack: the production images with scripted models, for the browser tests in
+# web/e2e. It keeps nothing, and runs apart from the development stack in compose.yaml.
+#   make -C web e2e-stack e2e
+
+name: fumbo-e2e
+
+x-environment: &environment
+  ENVIRONMENT: development                   # refuses nothing here, and cookies work over http
+  MIGRATION_DATABASE_URL: postgresql+psycopg://fumbo_owner:fumbo_owner@db:5432/fumbo
+  SERVICE_DATABASE_URL: postgresql+psycopg://fumbo_service:fumbo_service@db:5432/fumbo
+  AGENT_DATABASE_URL: postgresql+psycopg://fumbo_agent:fumbo_agent@db:5432/fumbo
+  READER_DATABASE_URL: postgresql+psycopg://fumbo_reader:fumbo_reader@db:5432/fumbo
+  REDIS_URL: redis://redis:6379/0
+  FILES_ROOT: /srv/fumbo/files
+  PUBLIC_BASE_URL: http://localhost:3200
+  JWT_SECRET: only-for-the-browser-tests-0000000000
+  SUPERUSER_EMAIL: amina.wanjiru@example.com
+  SUPERUSER_PASSWORD: only-for-browser-tests
+  SEED_PASSWORD: only-for-browser-tests
+  ASSISTANT_MODEL: fake:/srv/fumbo/models
+  EXTRACTION_MODEL: fake:/srv/fumbo/models
+  OPENAI_API_KEY: ""
+  SMTP_HOST: mailpit
+  SMTP_PORT: "1025"
+  SMTP_USERNAME: ""
+  SMTP_PASSWORD: ""
+  EMAIL_FROM: fumbo@localhost
+
+services:
+  db:
+    image: postgres:18
+    environment: { POSTGRES_DB: fumbo, POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres }
+    tmpfs: ["/var/lib/postgresql"]
+    volumes: ["./deploy/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro"]
+    healthcheck: { test: pg_isready -h 127.0.0.1 -U postgres -d fumbo, interval: 2s, retries: 30 }
+
+  redis:
+    image: redis:7-alpine
+    healthcheck: { test: redis-cli ping, interval: 2s, retries: 30 }
+
+  mailpit:
+    image: axllent/mailpit
+
+  migrate:                                   # the tests run it again to add the seed world
+    build: { context: ./service, target: prod }
+    command: sh -c "alembic upgrade head && python cli.py bootstrap"
+    environment: *environment
+    volumes: ["./.data/e2e:/srv/fumbo/files"]
+    depends_on: { db: { condition: service_healthy } }
+
+  service:
+    build: { context: ./service, target: prod }
+    environment: *environment
+    volumes:
+      - ./.data/e2e:/srv/fumbo/files
+      - ./service/tests/fixtures/models/journeys:/srv/fumbo/models:ro
+    healthcheck:
+      test: python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/ready')"
+      interval: 2s
+      retries: 30
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  worker:
+    build: { context: ./agent, target: prod }
+    environment: *environment
+    volumes:
+      - ./.data/e2e:/srv/fumbo/files
+      - ./agent/tests/fixtures/models/journeys:/srv/fumbo/models:ro
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  beat:
+    build: { context: ./agent, target: prod }
+    command: celery -A main beat --schedule /tmp/celerybeat-schedule
+    environment: *environment
+    volumes: ["./agent/tests/fixtures/models/journeys:/srv/fumbo/models:ro"]
+    depends_on: { redis: { condition: service_healthy } }
+
+  web:
+    build:
+      context: ./web
+      target: prod
+      args: { SERVICE_URL: "http://service:8000" }
+    environment: { SERVICE_URL: "http://service:8000" }  # pages ask it who is signed in
+    ports: ["127.0.0.1:3200:3000"]
+    healthcheck: { test: "wget -q --spider http://127.0.0.1:3000/healthz", interval: 2s, retries: 30 }
+    depends_on: { service: { condition: service_healthy } }

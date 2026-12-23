@@ -1,0 +1,27 @@
+{
+  "said": "Task: Rates of the krona",
+  "turns": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_21",
+          "name": "insert_rows",
+          "args": {
+            "table": "exchange_rates",
+            "source_section": 1,
+            "rows": [
+              {
+                "currency": "SEK",
+                "observation_date": "2026-12-17",
+                "kes_per_unit": 13.71
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "content": "The rate of the krona is stored."
+    }
+  ]
+}

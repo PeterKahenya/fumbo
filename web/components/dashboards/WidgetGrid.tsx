@@ -9,11 +9,12 @@ import { Icon } from "@/components/ui/Icon";
 import { useWidgetData } from "@/lib/hooks/useDashboards";
 import type { PlacedWidget, TimeRange, Widget } from "@/lib/types/dashboards";
 import { chartSpec, GRID_COLUMNS, type Place } from "@/lib/types/widgets";
+import { MIN_HEIGHT, MIN_WIDTH, nudge } from "@/lib/utils/placing";
 import { needsData, WidgetCard } from "./WidgetCard";
 
 const [ROW_HEIGHT, GAP] = [64, 8];
 const FIRST_WIDTH = 1_160;
-const MIN_SIZE = { minW: 2, minH: 2 };
+const MIN_SIZE = { minW: MIN_WIDTH, minH: MIN_HEIGHT };
 /** Below this a dashboard is one column, in reading order, and can't be rearranged. */
 export const NARROW_PX = 720;
 
@@ -59,11 +60,11 @@ export function WidgetGrid({
   const draw = (widget: Widget) => (
     <GridWidget
       widget={widget}
-      place={placeOf(widget)}
       dashboardId={dashboardId}
       range={range}
       editing={editing}
       canAsk={canAsk}
+      onKey={(event) => press(widget.id, event)}
     />
   );
   const inOrder = widgets.toSorted((a, b) => {
@@ -71,17 +72,23 @@ export function WidgetGrid({
     return one.y - other.y || one.x - other.x;
   });
 
-  /** Keep where things ended up: moving one can push others along. */
+  /** Keep where things were left after a drag, which can push others along. */
   function keep(layout: Layout): void {
-    if (!editing) return;
     const moved = layout.flatMap(({ i: id, x, y, w, h }) => {
       const widget = widgets.find((one) => one.id === id);
-      if (!widget) return [];
-      const now = placeOf(widget);
-      const isSame = now.x === x && now.y === y && now.w === w && now.h === h;
+      const was = widget && placeOf(widget);
+      const isSame = was?.x === x && was.y === y && was.w === w && was.h === h;
       return isSame ? [] : [{ id, x, y, w, h }];
     });
-    if (moved.length) editing.onMove(moved);
+    if (moved.length) editing?.onMove(moved);
+  }
+
+  /** Do what a key says to a widget, and tell whether that key does anything. */
+  function press(id: string, { key, shiftKey }: KeyboardEvent): boolean {
+    const places = widgets.map((widget) => ({ id: widget.id, ...placeOf(widget) }));
+    const moved = nudge(places, id, key, shiftKey);
+    if (moved?.length) editing?.onMove(moved);
+    return moved !== null;
   }
 
   return (
@@ -106,7 +113,9 @@ export function WidgetGrid({
           }}
           dragConfig={{ enabled: Boolean(editing), handle: ".widget-handle" }}
           resizeConfig={{ enabled: Boolean(editing) }}
-          onLayoutChange={keep}
+          // Not `onLayoutChange`: it also tells of layouts that have since been replaced.
+          onDragStop={keep}
+          onResizeStop={keep}
         >
           {inOrder.map((widget) => (
             <div key={widget.id}>{draw(widget)}</div>
@@ -119,11 +128,11 @@ export function WidgetGrid({
 
 type GridWidgetProps = {
   widget: Widget;
-  place: Place;
   dashboardId: string;
   range: TimeRange | undefined;
   editing: Editing | undefined;
   canAsk: boolean;
+  onKey: (event: KeyboardEvent) => boolean;
 };
 
 /** The table a chart draws, for one that draws a single table. */
@@ -135,7 +144,7 @@ function tableOf(spec: unknown): string | null {
   return data.query.table_id;
 }
 
-function GridWidget({ widget, place, dashboardId, range, editing, canAsk }: GridWidgetProps) {
+function GridWidget({ widget, dashboardId, range, editing, canAsk, onKey }: GridWidgetProps) {
   const { id, title, spec, origin } = widget;
   const askable = canAsk && tableOf(spec);
   const { data, error, mutate } = useWidgetData(dashboardId, needsData(spec) ? id : null, range);
@@ -154,8 +163,7 @@ function GridWidget({ widget, place, dashboardId, range, editing, canAsk }: Grid
             aria-label={`Move ${title}. Use the arrow keys to move it, with Shift to resize it`}
             title="Drag to move"
             onKeyDown={(event) => {
-              const next = nudge(event, place);
-              if (next) editing.onMove([{ id, ...next }]);
+              if (onKey(event)) event.preventDefault();
             }}
             className="widget-handle -ml-xs grid size-[20px] shrink-0 cursor-grab touch-none place-items-center rounded-sm text-on-surface-subtle hover:text-on-surface"
           >
@@ -188,29 +196,4 @@ function GridWidget({ widget, place, dashboardId, range, editing, canAsk }: Grid
       }
     />
   );
-}
-
-const ARROWS: Record<string, [number, number]> = {
-  ArrowLeft: [-1, 0],
-  ArrowRight: [1, 0],
-  ArrowUp: [0, -1],
-  ArrowDown: [0, 1],
-};
-
-/** Work out where an arrow key puts a widget, or how large it makes it with Shift. */
-function nudge(event: KeyboardEvent, { x, y, w, h }: Place): Place | null {
-  const step = ARROWS[event.key];
-  if (!step) return null;
-  event.preventDefault();
-  const within = (value: number, least: number, most: number) =>
-    Math.min(most, Math.max(least, value));
-  if (event.shiftKey) {
-    return {
-      x,
-      y,
-      w: within(w + step[0], MIN_SIZE.minW, GRID_COLUMNS - x),
-      h: Math.max(MIN_SIZE.minH, h + step[1]),
-    };
-  }
-  return { x: within(x + step[0], 0, GRID_COLUMNS - w), y: Math.max(0, y + step[1]), w, h };
 }

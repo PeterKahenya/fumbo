@@ -112,8 +112,8 @@ it("describes a weekly schedule in plain words", () => {
 
 ### 2.4 Language models
 
-- Both applications build their model from a `provider:model` string (§5.4). `fake:<fixture>` loads a scripted model: a JSON file listing each turn's message and tool calls, played back by a small subclass of LangChain's fake chat model that accepts bound tools. `fake:<folder>` holds several, each naming in `said` the messages it answers, so one stack can play every end-to-end journey. `fake:` is refused when `ENVIRONMENT=production`.
-- Agent-loop tests script whole runs: read the outline, write the plan, propose a table, insert rows, react to a rejection. Fixtures live in `agent/tests/fixtures/models/` and `service/tests/fixtures/models/`. End-to-end runs use the same files, mounted into the containers by `compose.e2e.yaml`.
+- Both applications build their model from a `provider:model` string (§5.4). `fake:<fixture>` loads a scripted model: a JSON file listing each turn's message and tool calls, played back by a small subclass of LangChain's fake chat model that accepts bound tools. `fake:<folder>` holds several, each naming in `said` the messages it answers, so one stack can play every end-to-end journey. A turn's `seconds` makes it take that long, for journeys that watch a run or cancel it. `fake:` is refused when `ENVIRONMENT=production`.
+- Agent-loop tests script whole runs: read the outline, write the plan, propose a table, insert rows, react to a rejection. Fixtures live in `agent/tests/fixtures/models/` and `service/tests/fixtures/models/`. End-to-end runs use the `journeys/` folder of each, mounted into the containers by `compose.e2e.yaml`.
 - Unit tests of the graph use LangGraph's in-memory checkpointer; integration tests use the PostgreSQL checkpointer in the `langgraph` schema.
 - Prompts are developed against evals, the test-first loop for model behaviour: write the expected tables for an agreed sample source (spec prerequisite 6), then change the prompt until the eval passes. Evals call a real provider, so they run nightly and before each release (§10.2), and by hand in step F12.4.
 
@@ -123,7 +123,7 @@ it("describes a weekly schedule in plain words", () => {
 - Component tests mock the endpoint functions in `lib/api/` with `vi.mock`. Every fixture response is parsed with its zod schema first, so a fixture can't drift from its type.
 - `EventSource` and streaming `fetch` bodies are replaced by small fakes that emit scripted chunks, including chunks split in the middle of an event.
 - Fake timers cover debounced saving, polling (the bell, every 15 s), countdowns and the 5-second stop on looping motion. `prefers-reduced-motion` and window widths are set per test through `matchMedia`.
-- Playwright runs against a production build (`next build`, then `next start`) and the Compose stack with fake models. Journey files are named after the spec item they prove (`e2e/spec-09-approvals.spec.ts`), so the [traceability table](#5-traceability) can point at them.
+- Playwright runs against the production images of the Compose stack, with fake models. Journey files are named after the spec item they prove (`e2e/spec-09-approvals.spec.ts`), so the [traceability table](#5-traceability) can point at them.
 
 ### 2.6 Guard tests that grow with the code
 
@@ -985,7 +985,7 @@ Then build: hardened `prod` image targets, `deploy/k8s/` (base and overlays) and
 
 | Spec item | Built in | Main acceptance tests |
 |---|---|---|
-| 1 Sign up and log in | F1, F3 | `spec-01-sign-in`, sign-up in `spec-03-setup`; auth API tests |
+| 1 Sign up and log in | F1, F3 | `spec-01-sign-in`, sign-up in `spec-02-users`; auth API tests |
 | 2 User and role management | F2, F3 | `spec-02-users`; users API tests; sign-up off in F3 |
 | 3 First-time setup | F3, F4 | `spec-03-setup` |
 | 4 System settings | F3; their effects in F6, F7, F12, F16, F20 | settings API tests; a "reads the live setting" test in each feature |
@@ -995,7 +995,7 @@ Then build: hardened `prod` image targets, `deploy/k8s/` (base and overlays) and
 | 8 Schema description sync | F8, F17 | drift check tests; `expectNoStoredNames` |
 | 9 HITL approval | F12, F7 | `spec-09-approvals`; decision and timeout race tests |
 | 10 Provenance and run rollback | F9, F15, F17 | `spec-10-rollback`; provenance API tests |
-| 11 Run management and monitoring | F5, F11, F13, F14 | `spec-11-runs`, `spec-11-live-run`, `spec-11-cancel` |
+| 11 Run management and monitoring | F5, F11, F13, F14 | `spec-11-runs`, which also follows a run live and cancels one |
 | 12 Data access control | F16, then every data route in F17–F22 | the leak harness and its meta-test |
 | 13 Data exploration dashboard | F17–F21 | `spec-13-catalogue`, `spec-13-dashboards`, `spec-13-home` |
 | 14 AI-powered data interaction | F22 | `spec-14-ask`; assistant evals |

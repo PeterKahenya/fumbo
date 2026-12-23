@@ -13,9 +13,9 @@ export function TemporaryPasswordNote({ password }: { password: string }) {
         when they first sign in.
       </p>
       <div className="flex gap-md">
-        <span className="figure flex-1 rounded-sm border border-line bg-surface-inset px-lg py-md text-body-md select-all">
+        <code className="figure flex-1 rounded-sm border border-line bg-surface-inset px-lg py-md text-body-md select-all">
           {password}
-        </span>
+        </code>
         <Button
           className="h-auto"
           onClick={async () => {

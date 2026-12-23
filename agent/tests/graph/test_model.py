@@ -52,6 +52,20 @@ def test_a_fake_model_that_runs_out_of_turns_says_so() -> None:
         model.invoke([AIMessage("1"), AIMessage("2"), HumanMessage("3")])
 
 
+def test_a_scripted_turn_can_take_its_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    waited: list[float] = []
+    monkeypatch.setattr("time.sleep", waited.append)
+    script = tmp_path / "slow.json"
+    script.write_text(json.dumps({"turns": [{"content": "Done.", "seconds": 1.5}]}))
+
+    assert _ask(f"fake:{script}").content == "Done."
+    assert waited == [1.5]
+
+
+def test_every_script_of_the_browser_journeys_can_be_played() -> None:
+    make_model(f"fake:{FIXTURES / 'journeys'}", environment="test")
+
+
 def test_a_fake_model_picks_its_script_up_again_in_another_process() -> None:
     conversation = [HumanMessage("Go"), AIMessage("I will read the first section.")]
 

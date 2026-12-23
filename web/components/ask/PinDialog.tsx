@@ -90,7 +90,7 @@ export function PinDialog({ messageId, index, onClose }: PinDialogProps) {
                   />
                   <span className="min-w-0">
                     <span className="block break-words">{title}</span>
-                    <span className="block text-caption text-on-surface-subtle">{about}</span>
+                    <span className="block text-caption text-on-surface-muted">{about}</span>
                   </span>
                 </label>
               ))}

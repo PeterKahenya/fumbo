@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import re
+import time
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
@@ -108,6 +109,8 @@ class ScriptedTurn(BaseModel):
     tool_calls: list[ScriptedToolCall] = []
     tokens: int = 0
     """How many tokens the turn is counted as using."""
+    seconds: float = 0
+    """How long the answer takes, so that a run can be watched while it goes."""
 
 
 class Script(BaseModel):
@@ -159,6 +162,8 @@ class ScriptedChatModel(BaseChatModel):
         if reached >= len(script.turns):
             raise RuntimeError("The scripted model has no turns left.")
         turn = script.turns[reached]
+        if turn.seconds:
+            time.sleep(turn.seconds)
         answer = AIMessage(
             content=turn.content,
             tool_calls=[

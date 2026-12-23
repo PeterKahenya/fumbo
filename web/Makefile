@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help install lint typecheck test build e2e check
+.PHONY: help install lint typecheck test build e2e-stack e2e-down e2e check
 
 help: ## List the targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-13s %s\n", $$1, $$2}'
@@ -20,7 +20,15 @@ test: ## Run the unit and component tests, failing below 85% coverage of lib/
 build: ## Build for production
 	npm run build
 
-e2e: ## Run the browser tests; needs the end-to-end stack
+e2e-stack: e2e-down ## Start an empty end-to-end stack from production images
+	mkdir -p -m 777 ../.data/e2e  # the containers write to it as a user of their own
+	docker compose -f ../compose.e2e.yaml up --build --wait
+
+e2e-down: ## Stop the end-to-end stack and forget all of it
+	docker compose -f ../compose.e2e.yaml down --volumes
+	rm -rf ../.data/e2e
+
+e2e: ## Run the browser tests; needs a new end-to-end stack each time
 	npm run test:e2e
 
 check: lint typecheck test build ## Run every check but the browser tests, as CI does
