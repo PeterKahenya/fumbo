@@ -6,12 +6,16 @@ Run the worker with `celery -A main worker -Q runs,default` and beat with
 
 import logging
 
+import psycopg
 from celery import Celery
-from celery.signals import setup_logging, worker_init
+from celery.schedules import crontab
+from celery.signals import setup_logging, worker_init, worker_shutting_down
 from sqlalchemy.exc import SQLAlchemyError
 
+import shutdown
 from config import ConfigurationError, Settings, load_settings
 from database import MissingManagementTablesError, open_database
+from graph.checkpoints import prepare_checkpoints
 from graph.model import make_model
 from logs import configure_logging
 
@@ -19,11 +23,39 @@ logger = logging.getLogger(__name__)
 
 RUNS_QUEUE = "runs"
 DEFAULT_QUEUE = "default"
-RUNS_QUEUE_TASKS = ("runs.execute", "runs.resume", "runs.rollback")  # the long-running work
+RUNS_QUEUE_TASKS = (
+    "runs.execute",
+    "runs.resume",
+    "runs.recover",
+    "runs.rollback",
+)  # the long-running work
 
 # Longer than the 2-hour limit on a run (§5.11), so a run still in progress is never
 # redelivered to a second worker.
 VISIBILITY_TIMEOUT_SECONDS = 3 * 60 * 60
+
+TASK_MODULES = (
+    "tasks.runs",
+    "tasks.rollback",
+    "tasks.sweep",
+    "tasks.schedule",
+    "tasks.watch",
+    "tasks.approvals",
+    "tasks.notify",
+    "tasks.maintenance",
+)
+
+APPROVALS_TICK_SECONDS = 60
+SCHEDULE_TICK_SECONDS = 60  # cron schedules have one-minute resolution
+WATCH_TICK_SECONDS = 15  # the scan itself is throttled to `watch_interval_seconds`
+SWEEP_TICK_SECONDS = 60
+BEAT_SCHEDULE = {
+    "runs.sweep": {"task": "runs.sweep", "schedule": SWEEP_TICK_SECONDS},
+    "maintenance.prune": {"task": "maintenance.prune", "schedule": crontab(hour="3", minute="0")},
+    "schedule.tick": {"task": "schedule.tick", "schedule": SCHEDULE_TICK_SECONDS},
+    "approvals.expire": {"task": "approvals.expire", "schedule": APPROVALS_TICK_SECONDS},
+    "watch.scan": {"task": "watch.scan", "schedule": WATCH_TICK_SECONDS},
+}
 
 
 def create_app(settings: Settings) -> Celery:
@@ -42,7 +74,7 @@ def create_app(settings: Settings) -> Celery:
     Returns:
         The configured application.
     """
-    app = Celery("fumbo_agent")
+    app = Celery("fumbo_agent", include=list(TASK_MODULES))
     app.conf.update(
         broker_url=str(settings.redis_url),
         broker_connection_retry_on_startup=True,
@@ -57,6 +89,7 @@ def create_app(settings: Settings) -> Celery:
         task_default_queue=DEFAULT_QUEUE,
         task_routes={name: {"queue": RUNS_QUEUE} for name in RUNS_QUEUE_TASKS},
         worker_hijack_root_logger=False,
+        beat_schedule=BEAT_SCHEDULE,
     )
     return app
 
@@ -79,7 +112,19 @@ def _check_start_up(**_: object) -> None:
     """
     try:
         open_database(settings).dispose()
+        prepare_checkpoints(str(settings.agent_database_url))
         make_model(settings.extraction_model, settings.environment)
-    except (MissingManagementTablesError, SQLAlchemyError, ConfigurationError) as e:
+    except (
+        MissingManagementTablesError,
+        SQLAlchemyError,
+        psycopg.Error,
+        ConfigurationError,
+    ) as e:
         logger.critical("The worker can't start: %s", e)
         raise SystemExit(1) from e
+
+
+@worker_shutting_down.connect
+def _stop_runs(**_: object) -> None:
+    """Have runs in progress stop after their current step, so a deploy doesn't wait for them."""
+    shutdown.request_stop()

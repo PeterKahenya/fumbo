@@ -26,6 +26,14 @@ class ManagementTables:
     sources: Table
     runs: Table
     run_events: Table
+    notifications: Table
+    data_tables: Table
+    data_columns: Table
+    schema_changes: Table
+    row_changes: Table
+    approvals: Table
+    operations: Table
+    rollbacks: Table
 
 
 @dataclass(frozen=True)

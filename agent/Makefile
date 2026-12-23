@@ -5,7 +5,7 @@
 
 UV := uv run --locked
 
-.PHONY: help install lock-check format format-check lint typecheck test check
+.PHONY: help install lock-check format format-check lint typecheck test test-slow check
 
 help: ## List the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-13s %s\n", $$1, $$2}'
@@ -29,7 +29,14 @@ lint: ## Lint with ruff
 typecheck: ## Type-check with mypy (strict)
 	$(UV) mypy .
 
-test: ## Run the tests, failing below 85% coverage
-	$(UV) pytest --cov
+# The modules that keep the data store and the network safe need a higher floor.
+SAFETY_MODULES := crud/approvals.py,crud/ddl.py,crud/operations.py,crud/previews.py,crud/rollback.py,crud/rollback_plan.py,crud/rows.py,crud/structure.py,schema/operations.py,sources/*.py,utils.py
+
+test: ## Run the tests, failing below 85% coverage overall or 95% on the safety modules
+	$(UV) pytest -n 4 -m "not slow" --cov
+	$(UV) coverage report --include=$(SAFETY_MODULES) --fail-under=95
+
+test-slow: ## Convert real PDFs with docling; downloads docling's models the first time
+	$(UV) pytest -m slow
 
 check: lock-check format-check lint typecheck test ## Run every check, as CI does

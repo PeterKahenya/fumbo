@@ -23,6 +23,17 @@ CREATE TYPE run_status       AS ENUM ('queued', 'running', 'awaiting_approval', 
                                       'failed', 'rolled_back', 'cancelled');
 CREATE TYPE run_event_type   AS ENUM ('status', 'message', 'tool_call', 'tool_result', 'plan',
                                       'values', 'approval', 'error', 'summary', 'rollback');
+CREATE TYPE row_change_kind  AS ENUM ('update', 'delete');
+CREATE TYPE approval_status  AS ENUM ('pending', 'decided', 'timed_out', 'cancelled');
+CREATE TYPE operation_kind   AS ENUM ('create_table', 'change_table', 'remove_table', 'add_column',
+                                      'change_column', 'remove_column', 'insert_row', 'insert_rows',
+                                      'update_rows', 'delete_rows');
+CREATE TYPE operation_status AS ENUM ('proposed', 'approved', 'rejected', 'timed_out', 'cancelled',
+                                      'applied', 'failed');
+CREATE TYPE rollback_status  AS ENUM ('planning', 'awaiting_confirmation', 'cancelled', 'running',
+                                      'completed', 'failed');
+CREATE TYPE notification_kind AS ENUM ('approval_needed', 'run_failed', 'approval_timed_out',
+                                       'unhandled_file');
 
 -- Users and settings ------------------------------------------------------------------------
 
@@ -154,12 +165,156 @@ CREATE TABLE run_events (
     UNIQUE (run_id, seq)
 );
 
+-- Approvals and operations ------------------------------------------------------------------
+
+CREATE TABLE approvals (
+    id           uuid PRIMARY KEY DEFAULT uuidv7(),
+    run_id       uuid NOT NULL REFERENCES runs (id),
+    status       approval_status NOT NULL DEFAULT 'pending',
+    interrupt    jsonb NOT NULL,
+    requested_at timestamptz NOT NULL DEFAULT now(),
+    expires_at   timestamptz NOT NULL,
+    resolved_at  timestamptz
+);
+CREATE INDEX approvals_status_expires_at ON approvals (status, expires_at);
+
+CREATE TABLE operations (
+    id           uuid PRIMARY KEY DEFAULT uuidv7(),
+    run_id       uuid NOT NULL REFERENCES runs (id),
+    approval_id  uuid REFERENCES approvals (id),
+    seq          integer NOT NULL,
+    tool_call_id text NOT NULL,
+    kind         operation_kind NOT NULL,
+    args         jsonb NOT NULL,
+    args_digest  text NOT NULL,
+    preview      jsonb,
+    target_rows  jsonb,
+    status       operation_status NOT NULL,
+    decided_by   uuid REFERENCES users (id),
+    decided_at   timestamptz,
+    feedback     text,
+    result       jsonb,
+    error        text,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    applied_at   timestamptz,
+    UNIQUE (run_id, tool_call_id)
+);
+CREATE INDEX operations_result_table ON operations ((result ->> 'table_id'), applied_at);
+
+-- Rollbacks ---------------------------------------------------------------------------------
+
+CREATE TABLE rollbacks (
+    id           uuid PRIMARY KEY DEFAULT uuidv7(),
+    run_id       uuid NOT NULL REFERENCES runs (id),
+    status       rollback_status NOT NULL DEFAULT 'planning',
+    plan         jsonb,
+    requested_by uuid REFERENCES users (id),
+    requested_at timestamptz NOT NULL DEFAULT now(),
+    confirmed_by uuid REFERENCES users (id),
+    confirmed_at timestamptz,
+    started_at   timestamptz,
+    heartbeat_at timestamptz,
+    finished_at  timestamptz,
+    error        text
+);
+
+-- Notifications -----------------------------------------------------------------------------
+
+CREATE TABLE notifications (
+    id           uuid PRIMARY KEY DEFAULT uuidv7(),
+    user_id      uuid NOT NULL REFERENCES users (id),
+    kind         notification_kind NOT NULL,
+    title        text NOT NULL,
+    body         text NOT NULL DEFAULT '',
+    run_id       uuid REFERENCES runs (id),
+    approval_id  uuid REFERENCES approvals (id),
+    file_id      uuid REFERENCES files (id),
+    email_wanted boolean NOT NULL,
+    emailed_at   timestamptz,
+    read_at      timestamptz,
+    created_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX notifications_user_created_at ON notifications (user_id, created_at DESC);
+
+-- Schema description and change journal -----------------------------------------------------
+
+CREATE TABLE data_tables (
+    id                  uuid PRIMARY KEY DEFAULT uuidv7(),
+    name                text NOT NULL,
+    title               text NOT NULL,
+    description         text NOT NULL,
+    visibility          table_visibility NOT NULL,
+    search_vector       tsvector,
+    suggested_layout    jsonb,
+    suggested_layout_at timestamptz,
+    created_by_run_id   uuid REFERENCES runs (id),
+    created_at          timestamptz NOT NULL DEFAULT now(),
+    updated_at          timestamptz NOT NULL DEFAULT now(),
+    removed_at          timestamptz
+);
+CREATE UNIQUE INDEX data_tables_name_unique ON data_tables (name) WHERE removed_at IS NULL;
+CREATE INDEX data_tables_search ON data_tables USING gin (search_vector);
+
+CREATE TABLE data_columns (
+    id                   uuid PRIMARY KEY DEFAULT uuidv7(),
+    table_id             uuid NOT NULL REFERENCES data_tables (id),
+    name                 text NOT NULL,
+    title                text NOT NULL,
+    description          text NOT NULL,
+    json_type            text NOT NULL,
+    format               text,
+    sql_type             text NOT NULL,
+    nullable             boolean NOT NULL,
+    is_primary_key       boolean NOT NULL,
+    references_column_id uuid REFERENCES data_columns (id),
+    ordinal              integer NOT NULL,
+    created_by_run_id    uuid REFERENCES runs (id),
+    removed_at           timestamptz
+);
+CREATE UNIQUE INDEX data_columns_name_unique ON data_columns (table_id, name) WHERE removed_at IS NULL;
+
+CREATE TABLE schema_changes (
+    id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    run_id        uuid NOT NULL REFERENCES runs (id),
+    operation_id  uuid REFERENCES operations (id),
+    table_id      uuid NOT NULL REFERENCES data_tables (id),
+    column_id     uuid REFERENCES data_columns (id),
+    change        text NOT NULL,
+    patch         jsonb NOT NULL,
+    inverse_patch jsonb NOT NULL,
+    ddl           text NOT NULL,
+    inverse_ddl   text NOT NULL,
+    archive_ref   text,
+    applied_at    timestamptz NOT NULL DEFAULT now(),
+    reverted_by   uuid REFERENCES rollbacks (id)
+);
+CREATE INDEX schema_changes_run ON schema_changes (run_id);
+CREATE INDEX schema_changes_table ON schema_changes (table_id);
+
+CREATE TABLE row_changes (
+    id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    run_id         uuid NOT NULL REFERENCES runs (id),
+    operation_id   uuid REFERENCES operations (id),
+    table_id       uuid NOT NULL REFERENCES data_tables (id),
+    row_id         bigint NOT NULL,
+    kind           row_change_kind NOT NULL,
+    is_revision    boolean NOT NULL DEFAULT false,
+    source_section integer,
+    before         jsonb NOT NULL,
+    after          jsonb,
+    changed_at     timestamptz NOT NULL DEFAULT now(),
+    reverted_by    uuid REFERENCES rollbacks (id)
+);
+CREATE INDEX row_changes_table_row ON row_changes (table_id, row_id);
+CREATE INDEX row_changes_run ON row_changes (run_id);
+
 -- The agent's grants (architecture §4.1) ----------------------------------------------------
 
 GRANT SELECT (id, email, role, is_active) ON users TO fumbo_agent;
 GRANT SELECT ON system_settings TO fumbo_agent;
 GRANT SELECT, UPDATE (next_run_at, last_run_number) ON tasks TO fumbo_agent;
-GRANT SELECT, INSERT, UPDATE ON files, sources, runs, run_events TO fumbo_agent;
+GRANT SELECT, INSERT, UPDATE ON files, sources, runs, run_events, notifications, approvals, operations, rollbacks,
+    data_tables, data_columns, schema_changes, row_changes TO fumbo_agent;
 GRANT REFERENCES ON runs TO fumbo_agent;
 
 RESET search_path;

@@ -4,9 +4,10 @@ import logging
 
 import pytest
 from celery import Celery
-from celery.signals import setup_logging, worker_init
+from celery.signals import setup_logging, worker_init, worker_shutting_down
 
 import main
+import shutdown
 from config import Settings, load_settings
 from logs import JsonFormatter
 from main import create_app
@@ -36,7 +37,7 @@ def test_messages_are_json(app: Celery) -> None:
     assert app.conf.accept_content == ["json"]
 
 
-@pytest.mark.parametrize("task", ["runs.execute", "runs.resume", "runs.rollback"])
+@pytest.mark.parametrize("task", ["runs.execute", "runs.resume", "runs.recover", "runs.rollback"])
 def test_tasks_that_run_the_agent_go_to_the_runs_queue(app: Celery, task: str) -> None:
     assert app.amqp.router.route({}, task)["queue"].name == "runs"
 
@@ -104,3 +105,46 @@ def test_celery_logs_json_at_the_level_it_was_started_with() -> None:
     root = logging.getLogger()
     assert root.level == logging.WARNING
     assert isinstance(root.handlers[0].formatter, JsonFormatter)
+
+
+def test_the_worker_registers_the_task_names_the_service_sends() -> None:
+    app = create_app(load_settings())
+
+    app.loader.import_default_modules()
+
+    assert {"runs.dispatch", "runs.execute"} <= set(app.tasks)
+
+
+def test_beat_starts_the_schedule_every_minute_and_the_watch_every_15_seconds() -> None:
+    schedule = create_app(load_settings()).conf.beat_schedule
+
+    assert schedule["schedule.tick"] == {"task": "schedule.tick", "schedule": 60}
+    assert schedule["watch.scan"] == {"task": "watch.scan", "schedule": 15}
+
+
+def test_the_worker_registers_the_trigger_and_email_tasks() -> None:
+    app = create_app(load_settings())
+
+    app.loader.import_default_modules()
+
+    assert {"schedule.tick", "watch.scan", "notify.email"} <= set(app.tasks)
+
+
+def test_shutting_down_tells_runs_in_progress_to_stop() -> None:
+    try:
+        worker_shutting_down.send(sender=None, sig="SIGTERM", how="Warm", exitcode=0)
+
+        assert shutdown.is_stopping()
+    finally:
+        shutdown.clear()
+
+
+@pytest.mark.parametrize("task", ["runs.sweep", "approvals.expire", "maintenance.prune"])
+def test_beat_starts_the_recurring_upkeep(app: Celery, task: str) -> None:
+    assert app.conf.beat_schedule[task]["task"] == task
+
+
+def test_every_scheduled_or_routed_task_exists(app: Celery) -> None:
+    app.loader.import_default_modules()
+
+    assert {entry["task"] for entry in app.conf.beat_schedule.values()} <= set(app.tasks)

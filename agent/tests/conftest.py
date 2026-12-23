@@ -8,15 +8,23 @@ for ``postgresql`` gets a fresh copy of it.
 
 import logging
 import os
+import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import psycopg
 import pytest
+import redis
 from psycopg.rows import TupleRow
 from pytest_postgresql import factories
 
 from config import Settings
+from database import Database, open_database
+from graph.checkpoints import prepare_checkpoints
+from graph.model import make_model
+from runtime import Runtime
+from sources.convert import DocumentConverter
+from tests.doubles import FakeFetcher, RecordingMailer, RecordingPublisher, RecordingSender
 
 TESTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TESTS_DIR.parents[1]
@@ -34,10 +42,24 @@ TEST_ENVIRONMENT = {
     "REDIS_URL": "redis://localhost:6379/15",
     "EXTRACTION_MODEL": TWO_TURNS_MODEL,
     "FILES_ROOT": "/srv/fumbo/files",
+    "SMTP_HOST": "localhost",
+    "SMTP_PORT": "1025",
+    "EMAIL_FROM": "fumbo@localhost",
+    "PUBLIC_BASE_URL": "http://localhost:3000",
 }
 os.environ.update(TEST_ENVIRONMENT)
 
-postgresql_proc = factories.postgresql_proc(load=[INIT_SQL, MANAGEMENT_SQL])
+RATES_URL = "https://example.com/rates"
+RATES_CSV = "Date,Currency,KES\n2026-12-14,USD,129.33\n2026-12-15,USD,129.41\n"
+
+
+def _create_checkpoint_tables(host: str, port: int, user: str, dbname: str, **_: object) -> None:
+    prepare_checkpoints(f"postgresql://fumbo_agent@{host}:{port}/{dbname}")
+
+
+postgresql_proc = factories.postgresql_proc(
+    load=[INIT_SQL, MANAGEMENT_SQL, _create_checkpoint_tables]
+)
 postgresql = factories.postgresql("postgresql_proc")
 
 type Connection = psycopg.Connection[TupleRow]
@@ -69,7 +91,7 @@ def database_url(postgresql: Connection, role: str) -> str:
 
 
 @pytest.fixture
-def settings(postgresql: Connection) -> Settings:
+def settings(postgresql: Connection, tmp_path: Path) -> Settings:
     """Settings that point at this test's database, with the two-turn scripted model."""
     return Settings.model_validate(
         {
@@ -78,7 +100,11 @@ def settings(postgresql: Connection) -> Settings:
             "reader_database_url": database_url(postgresql, "fumbo_reader"),
             "redis_url": TEST_ENVIRONMENT["REDIS_URL"],
             "extraction_model": TWO_TURNS_MODEL,
-            "files_root": TEST_ENVIRONMENT["FILES_ROOT"],
+            "files_root": tmp_path / "files",
+            "smtp_host": TEST_ENVIRONMENT["SMTP_HOST"],
+            "smtp_port": TEST_ENVIRONMENT["SMTP_PORT"],
+            "email_from": TEST_ENVIRONMENT["EMAIL_FROM"],
+            "public_base_url": TEST_ENVIRONMENT["PUBLIC_BASE_URL"],
         }
     )
 
@@ -90,3 +116,80 @@ def restore_root_logging() -> Iterator[None]:
     handlers, level = root.handlers[:], root.level
     yield
     root.handlers, root.level = handlers, level
+
+
+@pytest.fixture
+def database(settings: Settings) -> Iterator[Database]:
+    """The agent's engines and reflected management tables for this test's database."""
+    opened = open_database(settings)
+    yield opened
+    opened.dispose()
+
+
+@pytest.fixture
+def publisher() -> RecordingPublisher:
+    """Records what would be published to Redis."""
+    return RecordingPublisher()
+
+
+@pytest.fixture
+def sender() -> RecordingSender:
+    """Records the Celery tasks that would be sent."""
+    return RecordingSender()
+
+
+@pytest.fixture
+def mailer() -> RecordingMailer:
+    """Records the emails that would be sent."""
+    return RecordingMailer()
+
+
+@pytest.fixture
+def fetcher() -> FakeFetcher:
+    """Serves web pages from memory, with one CSV of rates to start with."""
+    fake = FakeFetcher()
+    fake.serve(RATES_URL, RATES_CSV)
+    return fake
+
+
+@pytest.fixture
+def redis_client() -> Iterator[redis.Redis]:
+    """A client for the test Redis database."""
+    client = redis.Redis.from_url(TEST_ENVIRONMENT["REDIS_URL"])
+    yield client
+    client.close()
+
+
+@pytest.fixture
+def redis_prefix(redis_client: redis.Redis) -> Iterator[str]:
+    """A key prefix of this test's own, whose keys are deleted afterwards."""
+    prefix = f"fumbo-test-{uuid.uuid4().hex}"
+    yield prefix
+    for key in redis_client.scan_iter(f"{prefix}:*"):
+        redis_client.delete(key)
+
+
+@pytest.fixture
+def runtime(
+    settings: Settings,
+    database: Database,
+    publisher: RecordingPublisher,
+    sender: RecordingSender,
+    mailer: RecordingMailer,
+    fetcher: FakeFetcher,
+    redis_client: redis.Redis,
+    redis_prefix: str,
+) -> Runtime:
+    """Everything a task needs: the broker, live events and email are recorders."""
+    return Runtime(
+        settings=settings,
+        database=database,
+        publisher=publisher,
+        sender=sender,
+        mailer=mailer,
+        redis=redis_client,
+        model=make_model(settings.extraction_model, settings.environment),
+        fetcher=fetcher,
+        converter=DocumentConverter(),
+        redis_prefix=redis_prefix,
+    )

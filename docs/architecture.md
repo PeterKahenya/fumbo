@@ -253,9 +253,17 @@ agent/
 ├── config.py            # pydantic-settings Settings
 ├── database.py          # agent and reader engines; reflects the management tables (SQLAlchemy Core) after migrations have run
 ├── logs.py              # JSON logs on stdout, with run_id and task_id bound
+├── runtime.py           # what tasks work with; units of work that publish and send only after commit
+├── mail.py              # SMTP email (STARTTLS when offered)
+├── shutdown.py          # tells every process of a worker that it is stopping
 ├── schema/              # Pydantic: tool arguments, JSON Patch operations, schema description entries, run summary
+│   ├── operations.py    # the structure tools' JSON Patch operations, names and the x-sql-type allow-list
+│   ├── description.py   # the schema description in memory (tables, columns, references)
 ├── tasks/               # Celery tasks (§5.3)
-│   ├── runs.py          # dispatch, execute, resume, sweep
+│   ├── runs.py          # dispatch, execute, resume, recover
+│   ├── sweep.py         # lost workers and lost messages
+│   ├── heartbeat.py     # shows that a worker is alive during a long step
+│   ├── maintenance.py   # prune old checkpoints
 │   ├── rollback.py      # plan_rollback, rollback
 │   ├── schedule.py      # tick: start recurring tasks that are due
 │   ├── watch.py         # scan the watched location
@@ -264,21 +272,37 @@ agent/
 ├── graph/               # the extraction agent itself
 │   ├── agent.py         # create_agent(...) with model, tools, middleware, checkpointer
 │   ├── model.py         # provider:model string → chat model; fake:<path> plays a scripted model
-│   ├── middleware.py    # cancel check, approval guard, operation journaling, plan events, tool errors → messages
+│   ├── middleware.py    # turn and token limits, cancel check, approvals, tool errors → messages
+│   ├── checkpoints.py   # the PostgreSQL checkpointer and its set-up
+│   ├── context.py       # what tools and middleware know about their run
 │   ├── streaming.py     # agent stream → run_events + Redis pub/sub
 │   └── prompts/extraction.md
 ├── tools/               # the tools the model can call (§5.5)
+│   ├── calls.py         # writing once per tool call, and answers that fit
+│   ├── proposals.py     # checks and previews a call that needs approval
 │   ├── source.py  schema.py  read.py  write.py
 ├── crud/                # everything that touches the data store
 │   ├── schema_description.py  # read, write, render as JSON Schema, drift check
 │   ├── ddl.py           # JSON Patch operation → DDL and inverse DDL
 │   ├── rows.py          # insert / update / delete with duplicate and revision detection
 │   ├── journal.py       # schema_changes and row_changes
-│   └── rollback.py      # rollback planning and execution
+│   ├── runs.py          # creating and numbering runs
+│   ├── operations.py    # the operations row behind every write, APPROVAL_REQUIRED and the approval guard
+│   ├── previews.py      # what a change that needs approval would do
+│   ├── approvals.py     # opening an approval and reading its decisions
+│   ├── summary.py       # the run summary, from operations and the journal
+│   ├── events.py        # run_events with gap-free seq, published after commit
+│   ├── locks.py         # advisory locks, one namespace each, and retries when busy
+│   ├── structure.py     # applies a structure change: lock, live check, DDL, description, journal; retries on lock timeout
+│   ├── notifications.py # one per active admin; email_wanted copied from the setting
+│   ├── rollback_plan.py # what a rollback can undo, and which later runs stand in the way
+│   └── rollback.py      # undoing it: rows from before-images, inverse DDL, the schema description
 ├── sources/
 │   ├── fetch.py         # web page fetching with SSRF protection
 │   ├── convert.py       # document → sections of Markdown and tables
-│   └── snapshot.py      # content-addressed snapshots of everything a run reads
+│   ├── snapshot.py      # content-addressed snapshots of everything a run reads, and their converted sections
+│   ├── load.py          # a run's source: read, snapshot, convert, record; is it unchanged?
+│   └── wrap.py          # wraps source text in the run's own tag and escapes look-alikes
 ├── utils.py             # identifier checks and quoting, the SQL check (§6.3), hashing
 ├── evals/               # agreed sample sources and expected results (spec prerequisite 6)
 ├── tests/
@@ -317,7 +341,7 @@ Each management table has one main writer. The exact database grants behind this
 | `management` | Everything in the ERD below | `fumbo_owner` | Alembic migrations in `service/alembic/` |
 | `data` | The extracted data tables | `fumbo_agent` | The agent's tools, at run time |
 | `data_archive` | Data that structure changes removed, kept so they can be rolled back | `fumbo_agent` | The agent |
-| `langgraph` | Agent checkpoints | `fumbo_agent` | `AsyncPostgresSaver.setup()`, on a connection whose `search_path` is `langgraph` |
+| `langgraph` | Agent checkpoints | `fumbo_agent` | `PostgresSaver.setup()`, run when a worker starts, on a connection whose `search_path` is `langgraph` |
 
 | Role | Used by | Rights |
 |---|---|---|
@@ -737,6 +761,7 @@ erDiagram
 | `run_events` | Unique `(run_id, seq)` | Ordered, gap-free replay |
 | `approvals` | Index on `(status, expires_at)` | Finding approvals that have timed out |
 | `operations` | Unique `(run_id, tool_call_id)` | Links a tool call to its approval and journal |
+| `operations` | Index on `((result ->> 'table_id'), applied_at)` | Rollback planning: later runs that skipped a table's rows |
 | `files` | Unique `(origin, path, sha256)` | A file is detected once; a changed file is a new file |
 | `sources` | Unique `(sha256, origin_uri)` | Identical content from the same place is stored once |
 | `data_tables` | Unique `name` where `removed_at IS NULL`; GIN index on `search_vector` | Catalogue search (spec 13) |
@@ -755,6 +780,7 @@ Extracted data lives in the `data` schema. The agent designs these tables, but t
 - **Types** come from the column's JSON Schema `type` and `format` (for example `string` + `date` → `DATE`, `number` → `NUMERIC`, `object` → `JSONB`), or from `x-sql-type` when the agent needs a precise type such as `NUMERIC(6,3)`.
 - **Every table has a primary key** that is the data's business key, such as `observation_date`, or `currency` + `observation_date`. It never includes the source document or the run, which provenance already records (§4.5). Otherwise the same figure re-reported in a later source would be stored again instead of being matched. The key is what makes duplicate and revision detection exact (§5.8).
 - **Relationships** (`x-references`) become real `FOREIGN KEY` constraints, each with an index on the referencing columns. PostgreSQL doesn't create those indexes, and related-table views and rollback checks join on them.
+- **Constraints, indexes and sequences** are named after their table and column, joined with dots, such as `exchange_rates.currency.idx`. Names can't hold a dot, so two never collide. They are renamed with their table, also when it moves to `data_archive`, so its name can be used and archived again.
 - **System columns** are added to every table. The agent can't write them, and they are hidden from the tools' view of the schema:
 
 | Column | Type | Meaning |
@@ -762,7 +788,7 @@ Extracted data lives in the `data` schema. The agent designs these tables, but t
 | `_row_id` | `bigint GENERATED ALWAYS AS IDENTITY`, unique | Stable row identity for provenance, the journal and paging |
 | `_run_id` | `uuid NOT NULL REFERENCES management.runs` | The run that inserted the row |
 | `_source_section` | `int` | The section of that run's source the row came from (`sources.sections`) |
-| `_inserted_at` | `timestamptz NOT NULL DEFAULT now()` | When it was inserted |
+| `_inserted_at` | `timestamptz NOT NULL DEFAULT now()` | When it was inserted. The tools set it (§5.3). |
 
 - Every table also gets an index on `_run_id`, which rollback (`DELETE … WHERE _run_id = …`) and provenance use.
 - Table and column descriptions are also written as `COMMENT ON`, so database tools show them. The schema description stays the source of truth.
@@ -812,6 +838,7 @@ Every value can be traced to its run and source (spec 10):
 - **Value → part of the source.** The same row or `row_changes` entry names the section of the run's source (`_source_section` or `source_section`), and `sources.sections` gives its title and pages.
 - **Run → source.** `runs.source_id` → `sources`: the file path or URL, `sha256`, the time it was retrieved, and a snapshot.
 - **Snapshots** are content-addressed (`snapshots/<sha256>`) and never change, so an audit can open exactly what the agent read (`GET /api/sources/{id}/snapshot`, admins only).
+- **Converted sections** are kept beside the snapshot (`snapshots/<sha256>.sections.json`) and never replaced either. A resumed run and `read_source` use them instead of converting again, and a section number keeps meaning the same text even if the converter changes later.
 - `GET /api/data/{table_id}/rows/{row_id}/provenance?column=…` returns the run (its ID, task, number and time), the source, and the section with its pages. It is open to anyone who can see the table, so every user sees the source, where in it the value was, and the run (spec 10). Admins also get a link to the run's page, because `/runs` is admin-only, and any revision of the value that is waiting for approval, with a link to it.
 
 ---
@@ -915,9 +942,10 @@ The Celery tasks:
 | `runs.execute(run_id)` | runs | dispatch | Runs the agent (§5.4). Guarded by the run's status, so a redelivered message never runs a run twice. |
 | `runs.resume(run_id)` | runs | service, `approvals.expire` | Moves the run from `awaiting_approval` to `running` with a conditional update, so a duplicate message does nothing. Then resumes from the checkpoint with the decisions, unless the run has a cancel request (§5.11). |
 | `runs.plan_rollback(rollback_id)` / `runs.rollback(rollback_id)` | default / runs | service | §5.10 |
-| `runs.sweep()` | default | beat, every minute | Recovers from lost workers and lost messages. When a run's heartbeat is older than 5 minutes, the worker was lost: if the run has a cancel request, sweep finishes it as cancelled; otherwise, the first time, sweep resumes the run from its last checkpoint (§5.11), and the second time, it fails the run. It fails rollbacks whose heartbeat stopped. It re-sends: `runs.dispatch` for tasks with queued runs and nothing active; `runs.execute` for runs dispatched but never started; `runs.resume` for runs still awaiting approval after their approval was closed; `runs.plan_rollback` and `runs.rollback` for rollbacks stuck in planning, or confirmed but not started; and `notify.email` for notifications with `email_wanted` that are still not emailed after 5 minutes. Every task it re-sends is guarded by status, so a re-send never does work twice. |
+| `runs.recover(run_id)` | runs | sweep, a worker shutting down | Takes over a running run that has no heartbeat, which is how a lost or stopping worker's run is handed on, and carries on from its last checkpoint. Taking it sets the heartbeat, so a duplicate message does nothing. |
+| `runs.sweep()` | default | beat, every minute | Recovers from lost workers and lost messages. When a run's heartbeat is older than 5 minutes, the worker was lost: if the run has a cancel request, sweep finishes it as cancelled; otherwise, the first time, sweep resumes the run from its last checkpoint (§5.11), and the second time, it fails the run. It fails rollbacks whose heartbeat stopped. It re-sends: `runs.dispatch` for tasks with queued runs and nothing active; `runs.execute` for runs dispatched but never started; `runs.resume` for runs still awaiting approval after their approval was closed; `runs.recover` for runs handed over but not taken; `runs.plan_rollback` and `runs.rollback` for rollbacks stuck in planning, or confirmed but not started; and `notify.email` for notifications with `email_wanted` that are still not emailed after 5 minutes, giving up after a day. Every task it re-sends is guarded by status, so a re-send never does work twice. |
 | `schedule.tick()` | default | beat, every minute | Creates runs for enabled recurring tasks whose `next_run_at` has passed, then moves `next_run_at` on with croniter in the task's time zone. For example, the CBK bulletin publishes on Fridays at 15:00 EAT, so the task could use `30 15 * * 5` in `Africa/Nairobi`. |
-| `watch.scan()` | default | beat, every 15 s | Skips the scan unless `watch_interval_seconds` has passed since the last one. Then walks `watched/`, ignoring hidden, partial and still-changing files. Hashes each new file, matches it against the file-arrival tasks' patterns, and creates runs or flags the file as unhandled. A file that matches several tasks starts a run of each. The time of the last scan is kept in Redis (`fumbo:watch:last_scan`); losing it only makes the next scan early. |
+| `watch.scan()` | default | beat, every 15 s | Skips the scan unless `watch_interval_seconds` has passed since the last one. Then walks `watched/`, ignoring hidden, partial and still-changing files. Hashes each new file, matches it against the file-arrival tasks' patterns, and creates runs or flags the file as unhandled. A file that matches several tasks starts a run of each. The file is snapshotted before its runs are created, and they read that copy, so a file that is overwritten straight away is still read. A file that can't be read is logged and tried again at the next scan. The time of the last scan is kept in Redis (`fumbo:watch:last_scan`); losing it only makes the next scan early. |
 | `approvals.expire()` | default | beat, every minute | Closes pending approvals past `expires_at` with the same conditional update the service uses (§5.7). Only operations still undecided become `timed_out`; decided ones keep their decision. Then sends `runs.resume`. |
 | `notify.email(notification_ids)` | default | agent | Sends email over SMTP, with retries |
 | `maintenance.prune()` | default | beat, daily | Deletes checkpoints of runs that finished more than 30 days ago. The run's events, summary and journal stay, so nothing in the run log is lost. |
@@ -928,7 +956,7 @@ Deleting a task (a soft delete) sets its queued runs to `cancelled`. A run alrea
 
 **Run numbers.** Whoever inserts a run numbers it in the same transaction: `UPDATE tasks SET last_run_number = last_run_number + 1 WHERE id = … RETURNING last_run_number`. The row lock serialises runs of one task, so numbers never repeat or skip, and a cancelled or rolled-back run keeps its number. The interface names a run by its task and number ("CBK weekly bulletin #148"); the API addresses it by ID.
 
-Runs of *different* tasks can run in parallel. Two of them might change the same table, so every structure change takes an exclusive PostgreSQL advisory lock inside its transaction. Row writes take the shared form of the same lock, so they wait for structure changes but not for each other. Every tool checks its input against the **live** schema description, not the agent's copy from the start of the run. If two runs both try to create the same table, the second gets a clear "already exists" result and adapts.
+Runs of *different* tasks can run in parallel. Two of them might change the same table, so every structure change takes an exclusive PostgreSQL advisory lock inside its transaction. Row writes take the shared form of the same lock, so they wait for structure changes but not for each other. Every transaction that changes or previews the data store takes this lock *first*, before it reads the schema description or locks any row. Otherwise it could wait while holding a run's row that a rollback's `DROP TABLE` needs, or act on a table that has just been renamed. Once it has the lock, it reads the clock, and stamps everything it records with that one time (`_inserted_at`, `changed_at`, `applied_at`, `removed_at`). `now()` won't do: it is when the transaction began, possibly before a change that it then waited for, and rollback relies on the order. Rows are inserted in key order, and a transaction that still meets a deadlock is tried again. Every tool checks its input against the **live** schema description, not the agent's copy from the start of the run. If two runs both try to create the same table, the second gets a clear "already exists" result and adapts.
 
 ### 5.4 Inside the agent
 
@@ -974,17 +1002,18 @@ flowchart TB
 | Special instructions | From the task |
 
 **Middleware**, in order:
-1. *Cancel check.* Before each model call and each tool call, it reads `runs.cancel_requested_at`. If it is set, the run stops there (§5.11).
+1. *Cancel check.* Before each model call and each tool call, it reads `runs.cancel_requested_at`. If it is set, the run stops there (§5.11). The same check stops a run that another worker has taken over, or whose worker is shutting down.
 2. *Tool errors → messages.* An exception becomes an error `ToolMessage` the model can react to.
-3. *Human in the loop.* `interrupt_on` is built from one `APPROVAL_REQUIRED` set in code that mirrors Appendix A. Parallel tool calls are turned off where the provider allows it, so a model turn usually proposes one change. An approval can still hold several operations.
+3. *Human in the loop.* First, each gated call is checked and previewed, and recorded as a proposed `operations` row. A call that could never be applied, such as one with a wrong path or a filter that matches nothing, goes straight back to the model as an error, so no admin is asked about it. Then the run pauses on the rest. `interrupt_on` is built from one `APPROVAL_REQUIRED` set in code that mirrors Appendix A. Parallel tool calls are turned off where the provider allows it, so a model turn usually proposes one change. An approval can still hold several operations.
+   Before each model call, once the conversation passes about 100,000 tokens, older answers of the reading tools are replaced by a note that they can be read again. The stored conversation keeps them.
 4. *Approval guard and journaling.* Before a gated tool writes anything, the guard claims its `operations` row inside the tool's own transaction: `UPDATE operations SET status = 'applied' WHERE run_id = … AND tool_call_id = … AND status = 'approved' AND args_digest = <sha256 of this call's canonical arguments> RETURNING id`. No row back means there is no approval for these exact arguments, and the tool raises. The claim commits with the write, so an approval is used once. If the write fails, the transaction rolls back and the guard records the operation as `failed`. After any write, it records the operation's result.
 5. *Plan.* LangChain's `TodoListMiddleware` gives the model a `write_todos` tool. The prompt asks for a plan after reading the outline and before the first write, and for the plan to be kept current. Each call is stored as a `plan` event with every step and its state (pending, in progress or done). The live run shows the plan and "Step 4 of 10" from the latest one (spec 11).
 
 **Models** are configured as `provider:model` strings: `EXTRACTION_MODEL` for the agent, `ASSISTANT_MODEL` for the assistant. Switching provider is a configuration change.
 
-**Sources** are read before the first model call. Files come from an upload, a fixed path, or the watched location. Every path is resolved inside the files root, and the service rejects a `source_path` outside it when the task is saved. Web pages are fetched with httpx. A document given by URL, such as a PDF, is a web-page task: the fetched content is converted according to its type. The content is snapshotted (§4.5), then converted: CSV and Excel are read directly, and everything else goes through docling into Markdown sections with tables kept as tables. docling records the page of every element, so each section keeps its title and the pages it covers, stored in `sources.sections`. Web pages, CSV and Excel files have sections but no pages; the interface then counts sections instead of pages.
+**Sources** are read before the first model call. Files come from an upload, a fixed path, or the watched location. Every path is resolved inside the files root, and the service rejects a `source_path` outside it when the task is saved. Web pages are fetched with httpx. A document given by URL, such as a PDF, is a web-page task: the fetched content is converted according to its type. The content is snapshotted (§4.5), then converted: CSV and Excel are read directly, and everything else goes through docling into Markdown sections with tables kept as tables. docling records the page of every element, so each section keeps its title and the pages it covers, stored in `sources.sections`. A section over 40,000 characters is split into parts, a table's parts each repeating its header, so every section fits a tool result. Web pages, CSV and Excel files have sections but no pages; the interface then counts sections instead of pages.
 
-If a scheduled or file-arrival run finds the same source content (same `sha256`) that this task has already processed in a completed run, it completes straight away with "source unchanged" and makes no model calls. A re-run always processes the source.
+If a scheduled or file-arrival run finds the same source content (same `sha256`) that this task's last completed run processed, it completes straight away with "source unchanged" and makes no model calls. Runs that were skipped this way don't count, so a source whose run was rolled back is read again. A re-run always processes the source.
 
 ### 5.5 Tools (Appendix A)
 
@@ -1038,18 +1067,18 @@ Structure changes must not stall dashboards. Each DDL statement runs with `SET L
 ### 5.7 Approvals
 
 1. The model proposes a gated operation, and the middleware interrupts.
-2. The worker stores an `approvals` row (`expires_at` = now + approval timeout) and an `operations` row per proposed call, each with a **preview** of what it would change:
+2. Once the pause is saved in the checkpoint, the worker stores an `approvals` row (`expires_at` = now + approval timeout) and attaches the turn's `operations` rows to it, each with a **preview** of what it would change:
 
    | Operation | Preview |
    |---|---|
    | `create_table` | The table and its columns, and the DDL |
-   | `remove_table` | Row count, and tables that reference it |
-   | `change_column` | Before and after, the DDL, how many values would not convert, and whether it rewrites the table |
+   | `remove_table` | Row count. A table that others reference is refused, not proposed. |
+   | `change_column` | Before and after, the DDL, how many values would not convert, how many would be altered (such as rounded), and whether it rewrites the table |
    | `remove_column` | How many non-null values would be archived |
    | `update_rows` | The matching rows, frozen into `operations.target_rows` (each row's `_row_id` and a hash of its values); before → after for up to 20 of them; whether these are revisions |
    | `delete_rows` | The matching rows, frozen the same way, and a sample |
 
-   Every preview also names the source section the change came from, with its title and pages, so the admin can check the figure against the page. Every operation also stores `args_digest`, which the guard checks (§5.4). An update or delete that matches more than 10,000 rows is refused at preview, and the agent must narrow it. When an approved update or delete runs, it touches only the frozen rows: rows added after the preview are never changed. If any frozen row has changed since the preview (its hash no longer matches), the operation fails with "rows changed since approval", and the agent can propose it again.
+   Every preview also carries the model's `reason`, which every gated tool requires, and names the source section the change came from, with its title and pages, so the admin can check the figure against the page. Every operation also stores `args_digest`, which the guard checks (§5.4). An update or delete that matches more than 10,000 rows is refused at preview, and the agent must narrow it. When an approved update or delete runs, it touches only the frozen rows: rows added after the preview are never changed. If any frozen row has changed since the preview (its hash no longer matches), the operation fails with "rows changed since approval", and the agent can propose it again. An approved structure change is previewed again just before it runs, and fails the same way if the table was replaced or its preview would now say something else, such as more rows to remove.
 
 3. The run is set to `awaiting_approval`. Admins get an in-app notification, plus email if `email_on_approval_needed` is on. The worker exits.
 4. An admin decides each operation in the approval: **approve**, **reject**, or **give feedback** (a rejection with a message, so the agent can propose something better). Each decision is recorded with `UPDATE operations … WHERE status = 'proposed'`. When the last one is in, the service closes the approval with `UPDATE approvals SET status = 'decided' WHERE id = … AND status = 'pending' RETURNING id`, and sends `runs.resume` only if a row came back.
@@ -1060,7 +1089,7 @@ Structure changes must not stall dashboards. Each DDL statement runs with `SET L
 
 `insert_row` and `insert_rows` use the table's primary key:
 - `INSERT … ON CONFLICT (key) DO NOTHING RETURNING key` inserts the new rows.
-- For rows that conflicted, the stored row is read and compared column by column. A row with identical values is a **duplicate**: it is skipped and counted. A row with different values is a **revision candidate**, returned to the model as `{key, column, stored, new}`. A value missing from the new source doesn't count as a revision.
+- For rows that conflicted, the stored row is read and compared column by column. A row with identical values is a **duplicate**: it is skipped and counted. A row with different values is a **revision candidate**, returned to the model as `{key, column, stored, new}`, up to 100 of them with the total. A value missing from the new source doesn't count as a revision.
 - The prompt tells the agent to submit revision candidates through `update_rows` with `revision: true`. That needs approval, so a stored figure never changes without one (spec 6).
 
 So running the same source twice stores nothing new (spec 6 *Done when*), and the summary shows the duplicates skipped.
@@ -1089,7 +1118,7 @@ sequenceDiagram
 
 - Stored events (`run_events`): status changes, each complete model message, each tool call and its result, the plan, value counts, approvals, errors, the summary, and rollbacks. Together they are the full log (spec 11).
 - **Plan events** carry the whole plan each time the agent changes it (§5.4).
-- **Values events** are written by the row tools, one per call: the table, the source section and its pages, and how many values were new or already stored (inserts), waiting for approval (a proposed update) or revised (an approved update, once applied). A `read_source` result names the section being read. From these, the live run shows the page being read, one dot per value on each page, and the running counters (spec 11). Values events count; they never carry the values themselves.
+- **Values events** are written by the row tools, one per call: the table, the source section and its pages, and how many values were new or already stored (inserts), waiting for approval (a proposed update or delete), or revised or deleted (once an approved one is applied). A `read_source` result names the section being read. From these, the live run shows the page being read, one dot per value on each page, and the running counters (spec 11). Values events count; they never carry the values themselves.
 - Model tokens are only published, so the log doesn't store every token. The complete message is stored once the model finishes it.
 - The service subscribes *before* it reads the backlog and drops duplicate `seq` values, so a viewer never misses an event. SSE responses send `Cache-Control: no-cache, no-transform` and a heartbeat comment every 15 s.
 - Streams don't hold database connections. The backlog is read in a short session that is closed before streaming starts, and each service process keeps one shared Redis pub/sub connection that fans events out to its viewers in memory. A viewer costs a socket, not a pooled database connection or a Redis connection.
@@ -1106,7 +1135,7 @@ flowchart TB
     partial["Plan: revert what is free,<br/>list blocked changes and the runs blocking them"]
     confirm{"Admin confirms?"}
     cancel["Rollback cancelled"]
-    exec["runs.rollback: one transaction, newest change first<br/>1) delete rows R inserted<br/>2) restore rows R updated or deleted, from before-images<br/>3) revert structure changes: inverse DDL, restore from data_archive<br/>4) restore the schema description entries"]
+    exec["runs.rollback: one transaction, newest change first, whichever kind it is:<br/>delete rows R inserted;<br/>restore rows R updated or deleted, from before-images;<br/>revert structure changes: inverse DDL, restore from data_archive,<br/>and the schema description entries"]
     done["Run status rolled_back,<br/>rollback written to the run's log"]
 
     req --> plan --> deps
@@ -1121,6 +1150,13 @@ A later run L **blocks** one of R's changes when:
 - L updated or deleted rows that R inserted or updated, so those rows stay as L left them; or
 - L's rows reference rows that R inserted, so those rows stay.
 
+The rules also cover what follows from these:
+- **L must stay undoable.** R's change is blocked if undoing L later would need it: L deleted a row that referred to R's row, or L's inverse DDL uses a name that R gave.
+- **Names and keys that were used again.** R can't bring back a table, column or row if L has since used its name or key for another.
+- **Blocks spread within R.** If one of R's changes stays, so does whatever it needs. The planner repeats its rules until nothing new is blocked.
+
+Undoing in exactly the reverse order of the journal means that each step finds the tables as they were right after the change it undoes, so every constraint holds at every step. Columns are matched by ID, because they may have been renamed. If PostgreSQL refuses a step anyway, or the tables don't match the schema description afterwards, nothing is changed and the rollback fails with the reason.
+
 Later runs that found R's rows already stored and skipped them as duplicates do **not** block the rollback. Those rows are deleted even though the later run's source also contained them. The plan warns about this: it lists later runs whose operations skipped duplicates in tables R inserted into, so the admin can re-run them afterwards (a re-run always processes its source, §5.4).
 
 The plan lists each blocked change and the run that blocks it (spec 10). Rolling back the blocking runs first, newest first, frees them. If some changes stay blocked, the run keeps its status and can be rolled back again once the blockers are gone. It becomes `rolled_back` only when none of its changes are left.
@@ -1129,7 +1165,7 @@ The plan lists each blocked change and the run that blocks it (spec 10). Rolling
 
 **What the run page shows.** While a rollback is planning, waiting for confirmation or running, the run page shows it, with its plan. A rollback that left blocked changes leaves the run's status as it was, and the run is labelled "Partly rolled back". Its page lists what was reverted, what stays, and the run blocking each change, with a link to roll that run back first (spec 10).
 
-Runs that are running or awaiting approval can't be rolled back; completed, failed and cancelled runs can. A rollback waits while any run of the same task is active, and `runs.dispatch` treats a running rollback of the task as an active run. The rollback runs on the agent worker, because only the agent's role may change `data`. It sends a heartbeat to `rollbacks.heartbeat_at`, so `runs.sweep` can spot a lost one.
+Runs that are running or awaiting approval can't be rolled back; completed, failed and cancelled runs can. A rollback waits while any run of the same task is active, and `runs.dispatch` treats a running rollback of the task as an active run. The rollback runs on the agent worker, because only the agent's role may change `data`. It sends a heartbeat to `rollbacks.heartbeat_at`, so `runs.sweep` can spot a lost one and fail it; the lost worker's transaction never committed, so nothing was changed. The service confirms a rollback by setting `confirmed_at` and sending `runs.rollback`, and the status stays `awaiting_confirmation` until the worker starts it. When a run or a rollback of the task ends, `runs.dispatch` starts a confirmed rollback before the next queued run. Planning and running both hold the data store lock, so no run writes meanwhile.
 
 ### 5.11 Failure and cancelling
 
@@ -1137,13 +1173,13 @@ Runs that are running or awaiting approval can't be rolled back; completed, fail
 - **Re-run** creates a new run with `rerun_of_id` and the same trigger: the same file for file runs, and a fresh fetch for web pages. The admin can re-run, roll back, or both (spec 11).
 - Calls to the model and to web pages have timeouts and retries with backoff. Celery uses `acks_late` with prefetch 1.
 - Workers send a heartbeat to `runs.heartbeat_at` every 30 s from a background thread, so a long document conversion or a slow model call doesn't stop it.
-- A run may last at most 2 hours. The Redis transport's `visibility_timeout` is set to 3 hours, so a long run is never redelivered to a second worker while the first is still working on it.
+- A run may work for at most 2 hours at a stretch. Time spent waiting for an approval doesn't count. Celery's soft time limit enforces it, and the run fails with that reason. The Redis transport's `visibility_timeout` is set to 3 hours, so a long run is never redelivered to a second worker while the first is still working on it.
 - **Cancelling** (`POST /runs/{id}/cancel`, spec 11) depends on where the run is:
   - *Waiting to start:* the service sets it to `cancelled` with a conditional update (`WHERE status = 'queued'`). `runs.execute` is guarded by status, so a run already dispatched never starts.
   - *Running:* the service sets `cancel_requested_at` and `cancelled_by`. The cancel check (§5.4) stops the run before its next model or tool call, so the step in progress finishes and nothing is left half-written. The worker writes the summary, sets the status to `cancelled` and dispatches the task's next queued run.
   - *Awaiting approval:* in one transaction, the service sets the cancel request and closes the approval with the same conditional update as a decision (`WHERE status = 'pending'`), setting it and its undecided operations to `cancelled`. Then it sends `runs.resume`, which finds the cancel request and ends the run the same way, without calling the model.
   - Changes the run already applied stay, journaled and in its summary, until the run is rolled back (§5.10).
-- A lost worker doesn't have to lose the run. LangGraph checkpoints after every step, so `runs.sweep` resumes the run from its last checkpoint once (`runs.recoveries`). Tool calls are idempotent by `tool_call_id`: a call already applied returns its recorded result instead of running again. A second loss fails the run. On shutdown, a worker stops at the end of its current step, so a deploy interrupts long runs cleanly and they resume on another worker.
+- A lost worker doesn't have to lose the run. LangGraph checkpoints after every step, so `runs.sweep` resumes the run from its last checkpoint once (`runs.recoveries`). Tool calls are idempotent by `tool_call_id`: a call already applied returns its recorded result instead of running again. A second loss fails the run. If the first worker was only frozen and comes back, it finds that `recoveries` has moved on and leaves the run alone. On shutdown, a worker stops at the end of its current step and hands the run over (`runs.recover`), without counting it as a loss, so a deploy interrupts long runs cleanly and they resume on another worker.
 
 ### 5.12 Safety
 
