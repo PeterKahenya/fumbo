@@ -2,12 +2,13 @@
 
 Tests run against a throwaway PostgreSQL 18 started by pytest-postgresql. Its
 template database gets the real roles and schemas (deploy/postgres/init.sql)
-and the management tables (tests/sql/management.sql), and every test that asks
-for ``postgresql`` gets a fresh copy of it.
+and the management tables from the service's own migrations, and every test that
+asks for ``postgresql`` gets a fresh copy of it.
 """
 
 import logging
 import os
+import subprocess
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -29,7 +30,7 @@ from tests.doubles import FakeFetcher, RecordingMailer, RecordingPublisher, Reco
 TESTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TESTS_DIR.parents[1]
 INIT_SQL = REPO_ROOT / "deploy" / "postgres" / "init.sql"
-MANAGEMENT_SQL = TESTS_DIR / "sql" / "management.sql"
+SERVICE_DIR = REPO_ROOT / "service"
 TWO_TURNS_MODEL = f"fake:{TESTS_DIR / 'fixtures' / 'models' / 'two-turns.json'}"
 
 # `main` builds the Celery app from the environment when it is imported. These stand-ins
@@ -53,13 +54,25 @@ RATES_URL = "https://example.com/rates"
 RATES_CSV = "Date,Currency,KES\n2026-12-14,USD,129.33\n2026-12-15,USD,129.41\n"
 
 
+def _migrate(host: str, port: int, user: str, dbname: str, **_: object) -> None:
+    """Create the management tables as a deployment does, in the service's own environment."""
+    environment = {name: value for name, value in os.environ.items() if name != "VIRTUAL_ENV"}
+    environment["MIGRATION_DATABASE_URL"] = (
+        f"postgresql+psycopg://fumbo_owner@{host}:{port}/{dbname}"
+    )
+    subprocess.run(
+        ["uv", "run", "--locked", "alembic", "upgrade", "head"],  # noqa: S607 - uv is on the PATH
+        cwd=SERVICE_DIR,
+        env=environment,
+        check=True,
+    )
+
+
 def _create_checkpoint_tables(host: str, port: int, user: str, dbname: str, **_: object) -> None:
     prepare_checkpoints(f"postgresql://fumbo_agent@{host}:{port}/{dbname}")
 
 
-postgresql_proc = factories.postgresql_proc(
-    load=[INIT_SQL, MANAGEMENT_SQL, _create_checkpoint_tables]
-)
+postgresql_proc = factories.postgresql_proc(load=[INIT_SQL, _migrate, _create_checkpoint_tables])
 postgresql = factories.postgresql("postgresql_proc")
 
 type Connection = psycopg.Connection[TupleRow]

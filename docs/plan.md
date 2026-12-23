@@ -101,7 +101,7 @@ it("describes a weekly schedule in plain words", () => {
 - **Committing mode** (`@pytest.mark.committing`): code that uses connections of its own (the reader role, advisory locks, races between two workers, Celery tasks) gets a fresh clone of the template, dropped afterwards.
 - Tests connect with the same roles as production: the service as `fumbo_service` and `fumbo_reader`, the agent as `fumbo_agent` and `fumbo_reader`. A test that passes only as a database superuser proves nothing.
 - The agent's test job applies the service's migrations first (§10.2), because the agent reflects the management tables.
-- Until the service's migrations exist, the agent's tests load a stand-in, `agent/tests/sql/management.sql`, holding only the management tables the agent needs, in the shapes of §4.2 and with the agent grants of §4.1. It is deleted once the agent's tests can apply the migrations.
+- The agent's tests apply the service's migrations too, by running `alembic upgrade head` in the service's own environment. So both applications are always tested against the same tables.
 
 ### 2.3 Redis, Celery, email and time
 

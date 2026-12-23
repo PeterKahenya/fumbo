@@ -107,11 +107,11 @@ Each phase was meant to go: write the tests from the build plan's list, see them
 **Steps**
 1. `compose.yaml` runs PostgreSQL 18, Redis and Mailpit.
 2. `deploy/postgres/init.sql` creates the roles and four schemas. The reader gets `SELECT` on `data` only, and loses the functions that can run SQL or dump tables.
-3. Tests start a throwaway PostgreSQL and load the real `init.sql`, then `tests/sql/management.sql`, a stand-in for the service's migrations. Each test gets a fresh copy of that database.
+3. Tests start a throwaway PostgreSQL and load the real `init.sql`, then the service's migrations. Each test gets a fresh copy of that database.
 
 **Check by hand**
-- The grants at the end of `management.sql`: the agent reads four columns of `users` and updates two of `tasks`.
-- `management.sql` against §4.2. The service's migrations must create the same tables, constraints and indexes.
+- The grants at the end of `service/alembic/versions/0001_management_schema.py`: the agent reads four columns of `users` and updates two of `tasks`.
+- The tables of that migration against §4.2.
 
 ### A1. Skeleton (in `main`)
 
@@ -340,7 +340,7 @@ Expect one failure, seed 35 (see §6).
 - CI: `.github/workflows/` is empty, so the checks have only run locally.
 
 **What the service must do**
-- Create the tables in `management.sql`, including the index `operations_result_table`.
+- Create the tables the agent needs, including the index `operations_result_table`. (Done: `service/alembic/versions/0001_management_schema.py`.)
 - Lock an approval before its operations when an admin decides, or it can deadlock with `approvals.expire`.
 - Send the task names in §5.3 exactly.
 

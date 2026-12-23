@@ -5,6 +5,8 @@ from typing import Literal
 from pydantic import AnyHttpUrl, Field, PostgresDsn, RedisDsn, SecretStr, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from schema.auth import Email, NewPassword
+
 type Environment = Literal["development", "test", "production"]
 
 MIN_SECRET_CHARS = 32  # an HS256 key shorter than its hash is easier to guess
@@ -51,8 +53,25 @@ class Settings(BaseSettings):
         return f"{url.scheme}://{url.host}{port}"
 
 
-def load_settings() -> Settings:
-    """Read the settings from the environment.
+class BootstrapSettings(BaseSettings):
+    """What the migrate step reads from the environment.
+
+    The superuser's email and password are only needed until there is a superuser.
+    """
+
+    # `env_ignore_empty`: .env.example leaves the superuser's settings blank.
+    model_config = SettingsConfigDict(frozen=True, hide_input_in_errors=True, env_ignore_empty=True)
+
+    migration_database_url: PostgresDsn
+    superuser_email: Email | None = None
+    superuser_password: NewPassword | None = None
+
+
+def load_settings[S: BaseSettings](kind: type[S]) -> S:
+    """Read settings from the environment.
+
+    Args:
+        kind: Which settings: `Settings` or `BootstrapSettings`.
 
     Returns:
         The validated settings.
@@ -62,7 +81,7 @@ def load_settings() -> Settings:
             every such setting by its environment variable.
     """
     try:
-        return Settings()
+        return kind()
     except ValidationError as e:
         raise ConfigurationError(_describe(e)) from e
 
@@ -73,7 +92,7 @@ def _describe(error: ValidationError) -> str:
     invalid = [
         f"{str(e['loc'][0]).upper()} ({e['msg']})" for e in error.errors() if e["type"] != "missing"
     ]
-    parts = ["The service can't start."]
+    parts = ["Fumbo can't start."]
     if missing:
         parts.append(f"Missing settings: {', '.join(missing)}.")
     if invalid:

@@ -1,26 +1,31 @@
 """Shared fixtures.
 
 Tests run against a throwaway PostgreSQL 18 started by pytest-postgresql. Its template
-database gets the real roles and schemas (deploy/postgres/init.sql), and every test that
-asks for `postgresql` gets a fresh copy of it. The service connects as its own roles, and
-Redis is the one Compose runs, with keys of each test's own.
+database gets the real roles and schemas (deploy/postgres/init.sql) and the migrations, and
+every test that asks for `postgresql` gets a fresh copy of it. The service connects as its
+own roles, and Redis is the one Compose runs, with keys of each test's own.
 """
 
 import logging
 import os
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
 import psycopg
 import pytest
 import redis
+from alembic.config import Config
 from fastapi import FastAPI
+from psycopg import ConnectionInfo
 from psycopg.rows import TupleRow
 from pytest_postgresql import factories
 
+from alembic import command
 from config import Settings
+from security import create_token, hash_password
 from tests.doubles import RecordingSender
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -40,9 +45,27 @@ os.environ.update(TEST_ENVIRONMENT)
 
 from main import create_app  # noqa: E402 - needs the environment above
 
+PASSWORD = "correct horse battery staple"
+PASSWORD_HASH = hash_password(PASSWORD)  # once, because it is slow
 ORIGIN = TEST_ENVIRONMENT["PUBLIC_BASE_URL"]
 
-postgresql_proc = factories.postgresql_proc(load=[INIT_SQL])
+
+def alembic_config(info: ConnectionInfo) -> Config:
+    """Configure Alembic for a database, connecting as the owner of the management schema."""
+    return _alembic_config(info.host, info.port, info.dbname)
+
+
+def _alembic_config(host: str, port: int, dbname: str) -> Config:
+    config = Config(REPO_ROOT / "service" / "alembic.ini")
+    config.attributes["url"] = f"postgresql+psycopg://fumbo_owner@{host}:{port}/{dbname}"
+    return config
+
+
+def _migrate(host: str, port: int, user: str, dbname: str, **_: object) -> None:
+    command.upgrade(_alembic_config(host, port, dbname), "head")
+
+
+postgresql_proc = factories.postgresql_proc(load=[INIT_SQL, _migrate])
 postgresql = factories.postgresql("postgresql_proc")
 
 type Connection = psycopg.Connection[TupleRow]
@@ -127,6 +150,73 @@ def make_client(app: FastAPI, *, origin: str | None = ORIGIN) -> httpx.AsyncClie
 async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
     """A browser that isn't signed in."""
     async with make_client(app) as opened:
+        yield opened
+
+
+@dataclass(frozen=True)
+class Person:
+    """Someone who can sign in to the test's service."""
+
+    id: uuid.UUID
+    email: str
+    role: str
+
+
+type AddPerson = Callable[..., Person]
+
+
+@pytest.fixture
+def add_person(postgresql: Connection) -> AddPerson:
+    """Add a user whose password is `PASSWORD`."""
+
+    def _add(
+        role: str = "explorer",
+        *,
+        email: str | None = None,
+        is_active: bool = True,
+        must_change_password: bool = False,
+    ) -> Person:
+        email = email or f"{role}-{uuid.uuid4().hex[:8]}@example.com"
+        row = postgresql.execute(
+            "INSERT INTO management.users"
+            " (email, password_hash, role, is_active, must_change_password)"
+            " VALUES (%s, %s, %s, %s, %s) RETURNING id",
+            [email, PASSWORD_HASH, role, is_active, must_change_password],
+        ).fetchone()
+        postgresql.commit()
+        assert row is not None
+        return Person(row[0], email, role)
+
+    return _add
+
+
+def sign_in(client: httpx.AsyncClient, person: Person, version: int = 1) -> None:
+    """Give a browser a session, without the cost of checking a password."""
+    token = create_token(person.id, version, TEST_ENVIRONMENT["JWT_SECRET"])
+    client.cookies.set("fumbo_session", token)
+
+
+@pytest.fixture
+async def superuser(app: FastAPI, add_person: AddPerson) -> AsyncIterator[httpx.AsyncClient]:
+    """A browser signed in as the superuser."""
+    async with make_client(app) as opened:
+        sign_in(opened, add_person("superuser", email="root@example.com"))
+        yield opened
+
+
+@pytest.fixture
+async def admin(app: FastAPI, add_person: AddPerson) -> AsyncIterator[httpx.AsyncClient]:
+    """A browser signed in as an admin."""
+    async with make_client(app) as opened:
+        sign_in(opened, add_person("admin", email="admin@example.com"))
+        yield opened
+
+
+@pytest.fixture
+async def explorer(app: FastAPI, add_person: AddPerson) -> AsyncIterator[httpx.AsyncClient]:
+    """A browser signed in as an explorer."""
+    async with make_client(app) as opened:
+        sign_in(opened, add_person("explorer", email="explorer@example.com"))
         yield opened
 
 

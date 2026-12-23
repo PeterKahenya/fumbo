@@ -1199,13 +1199,16 @@ Runs that are running or awaiting approval can't be rolled back; completed, fail
 ### 6.1 Authentication and roles (spec 1, 2)
 
 - Passwords are hashed with bcrypt. Logging in sets a `fumbo_session` cookie holding a JWT (`sub` = user ID, `ver` = the user's `session_version`, 12-hour expiry): `HttpOnly`, `Secure` (outside development), `SameSite=Lax`.
-- Every request loads the user from the database, so a role change or deactivation takes effect on the user's next action (spec 2). A token whose `ver` doesn't match `session_version` is rejected. Logging out, changing a password, a role change and deactivation all increment it, so they revoke every token already issued.
+- Every request loads the user from the database, so a role change or deactivation takes effect on the user's next action (spec 2). A token whose `ver` doesn't match `session_version` is rejected. Logging out, changing or resetting a password, and deactivation all increment it, so they revoke every token already issued. A role change doesn't need to: the role is read afresh on every request, so an explorer made admin carries on without signing in again.
 - Requests that change things must carry an `Origin` header matching the site's own origin, which protects against CSRF. A request with no `Origin` header is rejected too.
 - Sign-up returns 403 when self sign-up is off. Users who sign up get the explorer role (assumption 2). The public `GET /auth/config` tells the sign-up page whether self sign-up is on.
 - When the superuser adds a user or resets a password, the service generates a temporary password (20 random characters from `secrets`), stores only its hash, and returns it once for the superuser to pass on. It is never shown again. `must_change_password` is set, and a reset also increments `session_version`, so the user is logged out everywhere (spec 2). Until they change it (`POST /auth/password`), every other request returns 403 with a code that makes the web show `/change-password`.
 - `PATCH /users/{id}` accepts only the `admin` and `explorer` roles, can't change the superuser, and can't deactivate the caller. `POST /users/{id}/password-reset` doesn't apply to the superuser, who changes their own password with `POST /auth/password`.
 - `cli.py bootstrap` creates the superuser from `SUPERUSER_EMAIL` and `SUPERUSER_PASSWORD` if none exists (assumption 1). It runs in the migrate step.
-- Failed logins are rate-limited per email and IP address (a Redis counter).
+- A password has at least 12 characters and at most 72 bytes, which is all bcrypt can use.
+- After 5 attempts in 15 minutes for one email and IP address, signing in answers 429 until the window passes. A Redis counter goes up before the password is checked, so parallel guesses can't slip through, and is cleared by a successful sign-in. Guessing the current password on `POST /auth/password` is limited in the same way.
+- The address is the one uvicorn sees. Behind a proxy, set `FORWARDED_ALLOW_IPS` to the proxy's address, or everyone shares one.
+- A request body may hold at most 1 MB, because it is read before the caller is known. Uploads have their own limit.
 
 ### 6.2 API
 
@@ -1377,83 +1380,7 @@ The agent creates notifications for each active admin, including the superuser, 
 | `web` | `web` (dev target) | 3000 | `next dev` |
 | `flower` | `agent`, profile `tools` | 5555 | Celery monitoring, when wanted |
 
-```yaml
-name: fumbo
-
-x-agent: &agent
-  build: { context: ./agent, target: dev }
-  env_file: .env
-  volumes:
-    - ./agent:/app
-    - ./.data/files:/srv/fumbo/files
-  depends_on:
-    migrate: { condition: service_completed_successfully }
-    redis: { condition: service_healthy }
-
-services:
-  db:
-    image: postgres:18
-    environment: { POSTGRES_DB: fumbo, POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres }
-    ports: ["5432:5432"]
-    volumes:
-      - pg-data:/var/lib/postgresql          # PostgreSQL 18 images keep data under this directory
-      - ./deploy/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
-    healthcheck: { test: pg_isready -U postgres -d fumbo, interval: 5s, retries: 10 }
-
-  redis:
-    image: redis:7-alpine
-    ports: ["6379:6379"]
-    healthcheck: { test: redis-cli ping, interval: 5s, retries: 10 }
-
-  mailpit:
-    image: axllent/mailpit
-    ports: ["8025:8025"]
-
-  migrate:
-    build: { context: ./service, target: dev }
-    command: sh -c "uv run alembic upgrade head && uv run python cli.py bootstrap"
-    env_file: .env
-    volumes: ["./service:/app"]
-    depends_on: { db: { condition: service_healthy } }
-
-  service:
-    build: { context: ./service, target: dev }
-    command: uv run uvicorn main:app --host 0.0.0.0 --port 8000 --reload
-    env_file: .env
-    ports: ["8000:8000"]
-    volumes: ["./service:/app", "./.data/files:/srv/fumbo/files"]
-    depends_on:
-      migrate: { condition: service_completed_successfully }
-      redis: { condition: service_healthy }
-
-  worker:
-    <<: *agent
-    command: uv run watchfiles --filter python "celery -A main worker -Q runs,default --loglevel=info" .
-
-  beat:                                       # talks only to Redis: no files volume, no database
-    build: { context: ./agent, target: dev }
-    command: uv run celery -A main beat --schedule /tmp/celerybeat-schedule --loglevel=info
-    env_file: .env
-    volumes: ["./agent:/app"]
-    depends_on: { redis: { condition: service_healthy } }
-
-  web:
-    build: { context: ./web, target: dev }
-    command: npm run dev
-    environment: { SERVICE_URL: "http://service:8000" }
-    ports: ["3000:3000"]
-    volumes: ["./web:/app", "/app/node_modules", "/app/.next"]
-    depends_on: [service]
-
-  flower:
-    <<: *agent
-    profiles: [tools]
-    command: uv run celery -A main flower --port=5555
-    ports: ["5555:5555"]
-
-volumes:
-  pg-data:
-```
+[`compose.yaml`](../compose.yaml) is the definition. `.env` holds the addresses for running an application on the host, and Compose replaces them with its own. `web` joins when it exists, and `flower` when it's wanted.
 
 **Images.** Each application has one multi-stage `Dockerfile` with `dev` and `prod` targets.
 - Python images start from `python:3.13-slim` with uv and run `uv sync --frozen` into `/opt/venv` (`UV_PROJECT_ENVIRONMENT`), so bind-mounting the code over `/app` doesn't hide the virtual environment. psycopg 3's binary wheels need no compiler. The `prod` target copies the code in and runs as a non-root user without reload.
@@ -1636,9 +1563,9 @@ GitHub Actions (`.github/workflows/ci.yml`) runs on every pull request. These ar
 
 | Job | Steps |
 |---|---|
-| `service` | `ruff check`, `ruff format --check`, `mypy`, `pytest --cov` (with a PostgreSQL service container), `alembic check` (no migration missing) |
-| `agent` | `ruff check`, `ruff format --check`, `mypy`, `pytest --cov` (with a PostgreSQL service container, after applying the service's migrations, because the agent reflects the management tables) |
-| `security` | `pip-audit` for both Python applications, `npm audit --omit=dev --audit-level=high`, and GitHub's dependency review on the PR |
+| `service` | `ruff check`, `ruff format --check`, `mypy`, `pytest --cov` (which starts its own PostgreSQL 18), including `alembic check` (no migration missing) |
+| `agent` | `ruff check`, `ruff format --check`, `mypy`, `pytest --cov` (which starts its own PostgreSQL 18 and applies the service's migrations, because the agent reflects the management tables) |
+| `security` | `pip-audit` for both Python applications, and `npm audit --omit=dev --audit-level=high` once the web exists. GitHub's dependency review needs Advanced Security on a private repository, so it isn't used |
 | `docs` | Renders every Mermaid block in `docs/` with mermaid-cli, so a broken diagram fails the build |
 | `web` | `npm ci`, `eslint`, `tsc --noEmit`, `vitest run`, `next build` |
 | `e2e` | Build the `prod` images, `docker compose up` with fake models, `npx playwright install --with-deps`, `playwright test` |

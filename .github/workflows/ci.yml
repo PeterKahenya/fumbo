@@ -1,0 +1,92 @@
+# The checks reviewers rely on (architecture §10.2).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  python:
+    name: ${{ matrix.project }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [service, agent]
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-dependency-glob: "*/uv.lock"
+      # The tests start their own PostgreSQL 18, so they need its programs, not a server.
+      - name: Install PostgreSQL 18
+        run: |
+          sudo apt-get install --yes postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install --yes --no-install-recommends postgresql-18
+          echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
+      # The agent's tests apply the service's migrations in the service's own environment.
+      - run: make install
+        working-directory: service
+      - run: make install
+        working-directory: ${{ matrix.project }}
+      - run: make check
+        working-directory: ${{ matrix.project }}
+
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Render every Mermaid diagram
+        run: |
+          # The runner doesn't allow Chrome's sandbox; the diagrams are our own.
+          echo '{"args": ["--no-sandbox"]}' > "$RUNNER_TEMP/puppeteer.json"
+          mkdir "$RUNNER_TEMP/rendered"
+          for file in docs/*.md; do
+            if grep -q '```mermaid' "$file"; then
+              npx --yes @mermaid-js/mermaid-cli@11 --puppeteerConfigFile "$RUNNER_TEMP/puppeteer.json" \
+                --input "$file" --output "$RUNNER_TEMP/rendered/$(basename "$file")"
+            fi
+          done
+
+  security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: "0.13.7"
+      - name: Look for known vulnerabilities in the service's dependencies
+        working-directory: service
+        run: |
+          uv export --quiet --locked --no-dev --no-emit-project --output-file "$RUNNER_TEMP/service.txt"
+          uvx pip-audit --disable-pip --require-hashes --requirement "$RUNNER_TEMP/service.txt"
+      # GHSA-rr9w-vmjp-9cg9 has no fixed release yet. It needs ImageMath, which neither the
+      # agent nor docling uses. Remove the exception once Pillow has a fix.
+      - name: Look for known vulnerabilities in the agent's dependencies
+        working-directory: agent
+        run: |
+          uv export --quiet --locked --no-dev --no-emit-project --output-file "$RUNNER_TEMP/agent.txt"
+          uvx pip-audit --disable-pip --require-hashes --requirement "$RUNNER_TEMP/agent.txt" \
+            --ignore-vuln GHSA-rr9w-vmjp-9cg9
