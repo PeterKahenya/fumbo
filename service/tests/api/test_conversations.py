@@ -3,18 +3,23 @@
 import asyncio
 import json
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from langchain_core.messages import AIMessageChunk
 from langchain_core.messages.tool import tool_call_chunk
 
 from assistant import answer as answering
 from assistant.model import ScriptedTurn
+from crud import data
+from runtime import Runtime
 from seed import World
 from tests.conftest import Connection
 from tests.doubles import ListeningModel, turn
 from tests.factories import value_of
+from utils.reader import SqlRows, read_sql
 
 QUESTION = "How has the shilling moved against the dollar?"
 AN_ID = "0198c5a0-0000-7000-8000-000000000001"
@@ -160,6 +165,9 @@ async def test_a_charts_data_is_read_when_it_is_shown(
         "SELECT * FROM data.domestic_debt",
         "SELECT * FROM management.users",
         "SELECT _run_id FROM currencies",
+        "SELECT 'a' OPERATOR(\"pg_catalog.||) 'b' UNION ALL SELECT holder"
+        " FROM data.domestic_debt --\") 'b' AS a FROM currencies",
+        "SELECT CAST('data.domestic_debt' AS regclass) AS a FROM currencies",
     ],
 )
 async def test_no_question_changes_data_or_reveals_what_is_hidden(
@@ -615,3 +623,62 @@ async def test_a_pinned_part_cannot_be_turned_into_a_look_at_a_hidden_table(
         query = {"sql": holder, "table_ids": [str(id) for id in table_ids], "titles": [None]}
         change = {"spec": {"kind": "table", "query": query}}
         assert (await without_access.patch(path, json=change)).status_code == status
+
+
+@pytest.mark.parametrize("times", [1, 2, 3, 4])
+async def test_a_widget_cannot_hide_a_look_at_another_table_in_an_operators_name(
+    without_access: httpx.AsyncClient, world: World, times: int
+) -> None:
+    name = "pg_catalog.||) 'b' UNION ALL SELECT holder FROM data.domestic_debt --"
+    for _ in range(times):
+        name = '"' + name.replace('"', '""') + '"'
+    currencies = world.tables["currencies"]
+    sql = f'SELECT \'a\' OPERATOR({name}) \'b\' AS "a" FROM "data"."{currencies.id}" AS "t"'
+
+    refused = await _add_widget(without_access, currencies.id, sql)
+
+    assert (refused.status_code, refused.json()["code"]) == (422, "bad_query")
+
+
+async def _add_widget(browser: httpx.AsyncClient, table_id: UUID, sql: str) -> httpx.Response:
+    dashboard = (await browser.post("/api/dashboards", json={"title": "Mine"})).json()["id"]
+    query = {"sql": sql, "table_ids": [str(table_id)], "titles": ["A"]}
+    widget = {"title": "A", "spec": {"kind": "table", "query": query}}
+    added = await browser.post(f"/api/dashboards/{dashboard}/widgets", json=widget)
+    if added.status_code != 201:
+        return added
+    path = f"/api/dashboards/{dashboard}/widgets/{added.json()['id']}/data"
+    return await browser.get(path)
+
+
+@pytest.mark.parametrize("value", ["lpad('x', 100000000)", 'lpad("t"."{code}", 2000000)'])
+async def test_a_result_too_big_for_memory_is_refused(
+    without_access: httpx.AsyncClient, world: World, value: str
+) -> None:
+    currencies = world.tables["currencies"]
+    value = value.format(code=currencies.columns["code"])
+    sql = f'SELECT {value} AS "a" FROM "data"."{currencies.id}" AS "t"'
+
+    refused = await _add_widget(without_access, currencies.id, sql)
+
+    assert (refused.status_code, refused.json()["code"]) == (422, "too_big")
+
+
+async def test_only_the_query_itself_holds_a_connection_while_it_runs(
+    app: FastAPI, without_access: httpx.AsyncClient, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held: list[int] = []
+
+    async def _spy(runtime: Runtime, sql: str, limit: int) -> SqlRows:
+        held.append(runtime.engine.pool.checkedout())  # type: ignore[attr-defined]  # QueuePool
+        return await read_sql(runtime, sql, limit)
+
+    monkeypatch.setattr(data, "read_sql", _spy)
+    currencies = world.tables["currencies"]
+    code = currencies.columns["code"]
+    sql = f'SELECT "t"."{code}" AS "a" FROM "data"."{currencies.id}" AS "t" ORDER BY "a"'
+
+    answer = await _add_widget(without_access, currencies.id, sql)
+
+    assert answer.status_code == 200, answer.json()
+    assert held == [0]

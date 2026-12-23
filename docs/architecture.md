@@ -1289,7 +1289,12 @@ Enforcement happens in the service. The web hides what a user can't use, but onl
 **The SQL check.** Every SQL statement a model writes passes the same check before it runs: the assistant's `run_query`, SQL parts shown again later, and the agent's `query_data`. sqlglot parses it as PostgreSQL, and it is rejected unless:
 - it is exactly one `SELECT` (CTEs allowed), with no `INTO` and no locking clause;
 - every table it reads, apart from its own CTEs, is a live table in the `data` schema that the user may see (`allowed_tables(user)`; for the agent, every live table). Any other schema, including `pg_catalog`, `information_schema`, `management`, `data_archive` and `langgraph`, is rejected;
-- every function it calls is on an allow-list of aggregates, window functions, and date, number and text functions. Anything else is rejected, which rules out functions that run SQL passed as text, dump tables, read files or change settings.
+- every function it calls is on an allow-list of aggregates, window functions, and date, number and text functions. Anything else is rejected, which rules out functions that run SQL passed as text, dump tables, read files or change settings;
+- every other piece of syntax in it is on an allow-list too, casts go only to ordinary types (not `regclass` or `oid`, which reveal the names of hidden tables), and names written without quotes are plain words.
+
+The last rule is what makes it safe to run regenerated SQL. sqlglot writes some syntax back differently from how it read it: `OPERATOR("…")` and `AS E'…'` lose their quotes, so the text inside would become SQL that nothing had checked.
+
+PostgreSQL also stops a query once its result passes 5 MB (`limit_size`), because a single value can be up to 1 GB.
 
 What runs is the SQL regenerated from the parsed tree, with every table written as `data.<table>`. The database backs the check up: the reader role can only read, has an empty `search_path`, and can't call the dangerous functions or read `pg_stats` (§4.1).
 

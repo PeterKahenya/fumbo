@@ -6,8 +6,13 @@ sqlglot parses the statement as PostgreSQL. It must be one read-only query over
 live tables in the `data` schema, calling only functions on the allow-list. What
 runs is the SQL regenerated from the parsed tree, with every table written as
 `data.<table>`, so comments, case and quoting can't hide anything from the check.
+
+That is only true if PostgreSQL reads the regenerated SQL as sqlglot read the original. So
+the tree may hold only kinds of syntax known to be written back faithfully, and text that
+sqlglot would write back without quotes must be plain words.
 """
 
+import re
 from dataclasses import dataclass
 
 import sqlglot
@@ -42,6 +47,51 @@ ALLOWED_FUNCTIONS = frozenset(
         "COALESCE", "NULLIF", "CAST", "TRY_CAST", "IF", "CASE", "ARRAY",
     }
 )  # fmt: skip
+
+# Every other kind of syntax a query may use. What isn't here is refused, however harmless:
+# `OPERATOR("...")`, for one, is written back without its quotes, so its name could hold SQL.
+_ALLOWED_SYNTAX = frozenset(
+    {
+        # the parts of a query
+        exp.Select, exp.Union, exp.Except, exp.Intersect, exp.Subquery, exp.With, exp.CTE,
+        exp.From, exp.Join, exp.Lateral, exp.Table, exp.TableAlias, exp.Values, exp.Where,
+        exp.Group, exp.GroupingSets, exp.Rollup, exp.Cube, exp.Having, exp.Order, exp.Ordered,
+        exp.Limit, exp.Offset, exp.Fetch, exp.LimitOptions, exp.Distinct, exp.Alias, exp.Star,
+        exp.Window, exp.WindowSpec, exp.Filter, exp.WithinGroup,
+        # names and values
+        exp.Column, exp.Identifier, exp.Literal, exp.Boolean, exp.Null, exp.Var, exp.Tuple,
+        exp.Paren, exp.Interval, exp.DataType, exp.DataTypeParam, exp.Bracket, exp.Slice,
+        exp.JSONPath, exp.JSONPathRoot, exp.JSONPathKey, exp.JSONPathSubscript,
+        # comparisons and conditions
+        exp.And, exp.Or, exp.Not, exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE, exp.Is,
+        exp.NullSafeEQ, exp.NullSafeNEQ, exp.Between, exp.In, exp.Any, exp.All, exp.Exists,
+        exp.Like, exp.ILike, exp.SimilarTo, exp.RegexpLike, exp.RegexpILike, exp.Escape,
+        # calculations
+        exp.Add, exp.Sub, exp.Mul, exp.Div, exp.Mod, exp.Neg, exp.DPipe, exp.AtTimeZone,
+        # lists and JSON
+        exp.ArrayContainsAll, exp.ArrayContainedBy, exp.ArrayOverlaps, exp.JSONExtract,
+        exp.JSONExtractScalar, exp.JSONBExtract, exp.JSONBExtractScalar,
+        exp.JSONBContainsTopKey,
+    }
+)  # fmt: skip
+
+# Not the likes of `regclass` and `oid`, which turn numbers into the names of any table.
+_ALLOWED_TYPES = frozenset(
+    {
+        exp.DType.TEXT, exp.DType.VARCHAR, exp.DType.CHAR, exp.DType.BPCHAR, exp.DType.BOOLEAN,
+        exp.DType.SMALLINT, exp.DType.INT, exp.DType.BIGINT, exp.DType.DECIMAL,
+        exp.DType.FLOAT, exp.DType.DOUBLE, exp.DType.DATE, exp.DType.TIME, exp.DType.TIMETZ,
+        exp.DType.TIMESTAMP, exp.DType.TIMESTAMPTZ, exp.DType.INTERVAL, exp.DType.UUID,
+        exp.DType.JSON, exp.DType.JSONB, exp.DType.ARRAY,
+    }
+)  # fmt: skip
+
+_NAME_RE = re.compile(r"[^\W\d][\w$]*")  # what PostgreSQL reads as a name without quotes
+_WORDS_RE = re.compile(r"(\w+( \w+)*)?")
+_NUMBER_RE = re.compile(r"[\d.]+([eE][+-]?\d+)?")
+
+MAX_RESULT_BYTES = 5 * 1024 * 1024  # one value can be 1 GB, and a few would fill the memory
+_TOO_BIG = "result too big"
 
 _WRITES = (
     exp.Insert,
@@ -100,7 +150,56 @@ def check_sql(query: str, allowed_tables: set[str]) -> CheckedSql:
         raise SqlCheckError("Row locking clauses (FOR UPDATE, FOR SHARE) aren't allowed.")
     _check_functions(tree)
     tables = _qualify_tables(tree, allowed_tables)
-    return CheckedSql(sql=tree.sql(dialect="postgres"), tables=sorted(tables))
+    for node in tree.walk():
+        _check_syntax(node)
+    return CheckedSql(sql=tree.sql(dialect="postgres", comments=False), tables=sorted(tables))
+
+
+def limit_size(sql: str) -> str:
+    """Wrap checked SQL so that PostgreSQL stops before it sends more than fits in memory.
+
+    The result has one more column at the end, which is always null. Read it through a
+    cursor on the server: only rows that are fetched count. `is_too_big` recognises the
+    error that stops it.
+    """
+    # A sum over the rows so far neither waits for the last row nor changes their order.
+    # The cast fails, which is the only way to raise an error in a query. `r.*` and not `r`,
+    # which a column could also be called.
+    size = "sum(octet_length((r.*)::text)) OVER (ROWS UNBOUNDED PRECEDING)"
+    return (
+        f"SELECT r.*, CASE WHEN {size} > {MAX_RESULT_BYTES}"  # noqa: S608 - checked SQL
+        f" THEN ('{_TOO_BIG}: ' || {size})::integer END FROM ({sql}) AS r"
+    )
+
+
+def is_too_big(message: str) -> bool:
+    """Tell whether PostgreSQL's error is the one that `limit_size` raises."""
+    return _TOO_BIG in message
+
+
+def _check_syntax(node: exp.Expr) -> None:
+    """Refuse syntax that isn't known to be written back just as it was read."""
+    is_allowed_function = isinstance(node, exp.Func) and _function_name(node) in ALLOWED_FUNCTIONS
+    if type(node) not in _ALLOWED_SYNTAX and not is_allowed_function:
+        kind = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", type(node).__name__).lower()
+        raise SqlCheckError(f"This can't be used in queries: {kind}.")
+    if isinstance(node, exp.DataType) and node.this not in _ALLOWED_TYPES:
+        raise SqlCheckError("Values can't be turned into that type.")
+    if isinstance(node, exp.Identifier | exp.Var):
+        if node.args.get("quoted"):
+            return
+        plain_re = _NAME_RE  # `AS E'...'` also gives a name, and drops its quotes
+    elif isinstance(node, exp.Literal):
+        if node.is_string:
+            return
+        plain_re = _NUMBER_RE
+    elif isinstance(node, exp.JSONPathKey):
+        return  # always written back as a string
+    else:
+        plain_re = _WORDS_RE
+    for value in node.args.values():
+        if isinstance(value, str) and not plain_re.fullmatch(value):
+            raise SqlCheckError("Something in it can't be read safely. Write it more simply.")
 
 
 def _function_name(node: exp.Func) -> str:

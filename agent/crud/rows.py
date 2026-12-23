@@ -61,7 +61,7 @@ from crud.schema_description import SYSTEM_COLUMNS, load_schema
 from runtime import Work
 from schema.description import ColumnSchema, TableSchema
 from schema.operations import sql_type_family
-from sql_guard import SqlCheckError, check_sql
+from sql_guard import SqlCheckError, check_sql, is_too_big, limit_size
 
 MAX_TARGET_ROWS = 10_000  # an update or delete bigger than this must be narrowed
 PREVIEW_SAMPLE_ROWS = 20
@@ -571,7 +571,8 @@ def query_data(work: Work, reader: Engine, query: str, *, limit: int) -> RowsRes
         The column names and up to `limit` rows, and whether there were more.
 
     Raises:
-        RowError: If the SQL fails the check, or PostgreSQL refuses or times out on it.
+        RowError: If the SQL fails the check, PostgreSQL refuses or times out on it, or its
+            result is too big.
     """
     allowed = set(load_schema(work.connection, work.tables))
     try:
@@ -587,11 +588,13 @@ def query_data(work: Work, reader: Engine, query: str, *, limit: int) -> RowsRes
             )
             # A cursor on the server, so only the rows that are returned leave it.
             with driver.cursor(name="query") as cursor:
-                cursor.execute(checked.sql)
-                names = [d.name for d in cursor.description or []]
-                fetched = cursor.fetchmany(limit + 1)
+                cursor.execute(limit_size(checked.sql))
+                names = [d.name for d in (cursor.description or [])[:-1]]
+                fetched = [row[:-1] for row in cursor.fetchmany(limit + 1)]
         except psycopg.Error as e:
             detail = e.diag.message_primary or str(e)
+            if is_too_big(detail):
+                raise RowError("The result is too big. Ask for less at a time.") from e
             raise RowError(f"PostgreSQL refused the query: {detail}") from e
         finally:
             driver.rollback()

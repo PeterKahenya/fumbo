@@ -773,3 +773,13 @@ def test_an_update_too_big_for_its_column_is_refused_plainly(
 
     with pytest.raises(RowError, match="PostgreSQL refused"), unit_of_work(runtime) as work:
         apply_update(work, run_id, preview)
+
+
+@pytest.mark.parametrize("value", ["lpad('x', 100000000)", "lpad(currency, 3000000)"])
+def test_query_data_refuses_a_result_too_big_for_memory(
+    runtime: Runtime, run_id: UUID, value: str
+) -> None:
+    _insert(runtime, run_id, USD_RATES)
+
+    with pytest.raises(RowError, match="too big"), unit_of_work(runtime) as work:
+        query_data(work, runtime.database.reader, f"SELECT {value} FROM exchange_rates", limit=5)

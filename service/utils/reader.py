@@ -12,6 +12,7 @@ from sqlalchemy.exc import DBAPIError
 from errors import ApiError
 from models import DataColumn, DataTable
 from runtime import Runtime
+from sql_guard import is_too_big, limit_size
 from utils.clock import LOCAL_TIMEZONE
 
 STATEMENT_TIMEOUT_MS = 10_000
@@ -82,7 +83,7 @@ async def read_sql(runtime: Runtime, sql: str, limit: int) -> SqlRows:
 
     Raises:
         ApiError: 409 if the agent changed a table since the SQL was checked, or 422 if
-            PostgreSQL refuses it or it takes too long.
+            PostgreSQL refuses it, it takes too long or its result is too big.
     """
     async with runtime.reader.connect() as connection:
         # Its days and weeks start when they do where Fumbo is used.
@@ -97,11 +98,15 @@ async def read_sql(runtime: Runtime, sql: str, limit: int) -> SqlRows:
         try:
             # Straight to the driver, for which a colon or a percent sign means nothing here.
             async with driver.cursor(name="query") as cursor:
-                await cursor.execute(sql)
-                types = [column.type_code for column in cursor.description]
-                rows = await cursor.fetchmany(limit + 1)
+                await cursor.execute(limit_size(sql))
+                types = [column.type_code for column in cursor.description[:-1]]
+                rows = [row[:-1] for row in await cursor.fetchmany(limit + 1)]
         except psycopg.Error as e:
             reason = e.diag.message_primary or "It can't be read."
+            if is_too_big(reason):
+                raise ApiError(
+                    422, "too_big", "That's too much to show. Ask for less at a time."
+                ) from e
             raise _refusal(e) or ApiError(
                 422, "bad_query", f"The query can't run. PostgreSQL says: {reason}"
             ) from e

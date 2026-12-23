@@ -87,6 +87,7 @@ async def answer_query(
     """
     table = require_table(allowed, query.table_id)
     built = build_query(table, await read_columns(session, table.id), query, since=since)
+    await session.commit()  # the query can take seconds; don't hold a second connection for it
     page, is_cut_short = cut_page(await read_data(runtime, built.statement), built.limit)
     return QueryResult(
         columns=built.columns,
@@ -148,6 +149,7 @@ async def answer_sql(
     """
     tables = [require_table(allowed, table_id) for table_id in kept.table_ids]
     prepared = prepare_sql(kept, await read_all_columns(session, tables))
+    await session.commit()  # the query can take seconds; don't hold a second connection for it
     found = await read_sql(runtime, prepared.sql, limit)
     rows = [[plain_number(value) for value in row] for row in found.rows]
     for position, (column, type) in enumerate(zip(prepared.columns, found.types, strict=True)):

@@ -62,6 +62,7 @@ cd service && make check
 ## 4. Decisions made on the way
 
 - **The first migration makes every table the agent needs**, because the agent was finished first.
+- **The SQL check lists what is allowed, down to each kind of syntax.** So a query can be refused for something harmless that isn't on the list, such as `TABLESAMPLE`. Add it to the list and to the shared cases, once its text is known to be written back unchanged.
 - **Three things are copied, not shared,** between the applications: the SQL check, the scripted model, and the cases that test the SQL check. `tests/test_mirrored_files.py` fails if they differ.
 - **The assistant's charts are always SQL.** The structured queries of §6.4 can only ask about one table. Both can be drawn on a dashboard.
 - **Words count as drawing on everything that was read.** So losing access to one table can hide a whole answer about several. The other way round would leak.
@@ -79,5 +80,7 @@ cd service && make check
 - **No real model has answered anything.** The prompts, and how OpenAI takes the answer's format, are untested. `make evals` asks eight questions about the seed world and compares the answers with the data. It needs an API key. The agreed sample questions (spec, prerequisite 6) should replace them.
 - **CI has never run on this branch,** and nobody has rendered the changed diagrams.
 - **A file already marked as unhandled isn't picked up** when an admin creates a task that would match it. It has to be added again.
+- **A shared dashboard's title is shown to everyone,** even if it's the title of a table some of them can't see. Its widgets are left out.
+- **Many slow queries at once make other data wait.** Each process has 15 reader connections, and a query can hold one for 10 s. Charts and answers hold no second connection meanwhile, but pages of rows and Home do while they wait for a reader, so enough of them can slow down everything else. It hasn't been measured with several processes.
 - **A body over 1 MB** is refused in plain text, not as JSON. Only a program would send one.
 - **Limits per network address** for sign-in and sign-up: [issue 16](https://github.com/PeterKahenya/fumbo/issues/16).
