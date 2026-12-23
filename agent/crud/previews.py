@@ -32,11 +32,11 @@ def preview_structure(work: Work, operation: Operation) -> dict[str, Any]:
 
     Returns:
         `table`, `table_title`, `change` and the `ddl`, with what matters for the
-        change: the whole table `after` a creation; a removed table's `row_count`; a
-        column's `before` and `after`, with the table's `row_count`, whether it
-        `rewrites_table`, how many values are `unconvertible` and how many would be
-        `altered`, such as rounded; or how many
-        `archived_values` a removed column holds.
+        change: the whole table `after` a creation, and its `columns` in order; a
+        removed table's `row_count`; a column's `before` and `after`, with the
+        table's `row_count`, whether it `rewrites_table`, how many values are
+        `unconvertible` and how many would be `altered`, such as rounded; or how
+        many `archived_values` a removed column holds.
 
     Raises:
         StructureError: If the change conflicts with the live schema, or PostgreSQL
@@ -58,6 +58,8 @@ def preview_structure(work: Work, operation: Operation) -> dict[str, Any]:
     match planned.change:
         case "create_table":
             preview["after"] = render_table(shown)
+            # Stored as JSONB, which doesn't keep the order of an object's keys.
+            preview["columns"] = [column.name for column in shown.columns]
         case "remove_table":
             preview["row_count"] = _count(work, operation.table)
         case "change_column":

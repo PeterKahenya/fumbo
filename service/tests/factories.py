@@ -95,6 +95,28 @@ def insert_operation(postgresql: Connection, run_id: UUID, seq: int, **overrides
     return insert_row(postgresql, "operations", values | overrides)
 
 
+def insert_data_table(
+    postgresql: Connection, name: str, title: str, columns: dict[str, str], **overrides: Any
+) -> UUID:
+    """Describe an extracted table whose columns hold text, given as names and titles."""
+    values = {"name": name, "title": title, "description": "", "visibility": "all"}
+    table_id = insert_row(postgresql, "data_tables", values | overrides)
+    for ordinal, (column, column_title) in enumerate(columns.items(), start=1):
+        described = {
+            "table_id": table_id,
+            "name": column,
+            "title": column_title,
+            "description": "",
+            "json_type": "string",
+            "sql_type": "TEXT",
+            "nullable": True,
+            "is_primary_key": ordinal == 1,
+            "ordinal": ordinal,
+        }
+        insert_row(postgresql, "data_columns", described)
+    return table_id
+
+
 def value_of(postgresql: Connection, query: str, *parameters: Any) -> Any:
     """Return the first column of the first row a query finds, or None."""
     row = postgresql.execute(query, list(parameters)).fetchone()

@@ -14,6 +14,7 @@ from tests.conftest import Connection, wait_until_blocked
 from tests.doubles import RecordingSender
 from tests.factories import (
     insert_approval,
+    insert_data_table,
     insert_event,
     insert_file,
     insert_operation,
@@ -197,21 +198,8 @@ async def test_a_run_says_what_it_read_and_did(
         source_id=source_id,
         summary=summary,
     )
-    table = {"name": "rates", "title": "Rates", "description": "", "visibility": "all"}
-    insert_row(postgresql, "data_tables", table | {"removed_at": datetime.now(UTC)})
-    table_id = insert_row(postgresql, "data_tables", table | {"title": "Exchange rates"})
-    column = {
-        "table_id": table_id,
-        "name": "usd",
-        "title": "US dollar",
-        "description": "",
-        "json_type": "number",
-        "sql_type": "NUMERIC",
-        "nullable": True,
-        "is_primary_key": False,
-        "ordinal": 1,
-    }
-    insert_row(postgresql, "data_columns", column)
+    insert_data_table(postgresql, "rates", "Rates", {}, removed_at=datetime.now(UTC))
+    insert_data_table(postgresql, "rates", "Exchange rates", {"usd": "US dollar"})
 
     run = (await admin.get(f"/api/runs/{run_id}")).json()
 

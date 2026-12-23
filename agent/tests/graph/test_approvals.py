@@ -200,6 +200,7 @@ def test_the_admin_sees_what_each_change_would_do(
 
     previews = {o["kind"]: o["preview"] for o in operations_of(postgresql, run_id)}
     assert previews["create_table"]["after"]["title"] == "Banks"
+    assert previews["create_table"]["columns"] == ["code"]
     assert 'CREATE TABLE "data"."banks"' in previews["create_table"]["ddl"]
     assert previews["remove_table"]["row_count"] == 2
     assert previews["remove_table"]["table_title"] == "Exchange rates"

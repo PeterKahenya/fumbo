@@ -1,32 +1,39 @@
 """Runs, as admins follow and look back on them (spec 11)."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from models.runs import RunEventType, RunStatus, RunTrigger, SourceKind
+from models import Task
+from models.runs import RollbackStatus, RunEventType, RunStatus, RunTrigger, SourceKind
 
 
 class RunTask(BaseModel):
-    """The task a run belongs to. Its name and the run's number are what people call the run."""
-
-    model_config = ConfigDict(from_attributes=True)
+    """The task a run belongs to."""
 
     id: UUID
     name: str
     is_deleted: bool
 
+    @classmethod
+    def of(cls, task: Task) -> Self:
+        """Describe a stored task."""
+        return cls(id=task.id, name=task.name, is_deleted=task.deleted_at is not None)
 
-class RunSummary(BaseModel):
-    """A run, as lists show it."""
 
-    model_config = ConfigDict(from_attributes=True)
+class RunName(BaseModel):
+    """What people call a run: its task's name and its number."""
 
     id: UUID
     task: RunTask
     number: int
+
+
+class RunSummary(RunName):
+    """A run, as lists show it."""
+
     trigger: RunTrigger
     status: RunStatus
     queued_at: datetime
@@ -34,6 +41,8 @@ class RunSummary(BaseModel):
     finished_at: datetime | None
     cancel_requested_at: datetime | None
     error: str | None
+    is_partly_rolled_back: bool
+    """Some of what it did is undone, and some stays because later runs need it."""
 
 
 class RunList(BaseModel):
@@ -51,6 +60,15 @@ class RunRef(BaseModel):
 
     id: UUID
     number: int
+
+
+class RollbackRef(BaseModel):
+    """A run's latest rollback."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    status: RollbackStatus
 
 
 class SourceOut(BaseModel):
@@ -82,6 +100,9 @@ class RunOut(RunSummary):
     """The admin's email, for one-off runs and re-runs."""
     cancelled_by: str | None
     rerun_of: RunRef | None
+    approval_id: UUID | None
+    """The approval it waits for."""
+    rollback: RollbackRef | None
     trigger_file: str | None
     source: SourceOut | None
     summary: dict[str, Any] | None

@@ -1246,6 +1246,10 @@ All routes are under `/api`. OpenAPI docs are at `/api/docs`.
 
 **Runs.** `GET /runs` filters by `task_id` and any number of `status` values, and pages with `before`. `GET /runs/{id}` also holds `titles`, the readable names of tables and columns by stored name, because the log holds what the agent wrote. A run's snapshot is always a download, never shown in the browser: a page's scripts would run on Fumbo's own address. Only a finished run can be re-run, and not after its task was deleted. Changing a task to one-off starts it, as saving a new one does.
 
+**Approvals.** `GET /approvals` returns every approval that waits, soonest to run out first, then closed ones in pages. Previews reach the web by readable name only: no stored names and no DDL. Once `expires_at` has passed, a decision is refused even if `approvals.expire` hasn't run yet. Feedback is a rejection with a message. Deciding locks the approval before its operations, as the timeout and cancelling do.
+
+**Rollbacks.** A run has one open rollback at a time. `GET /rollbacks/{id}` returns the plan with its digest, and confirming sends the digest back: if the plan changed since the admin saw it, the answer is 409. `GET /runs/{id}` holds the approval the run waits for, its latest rollback and `is_partly_rolled_back`.
+
 **Ownership.** Personal dashboards and conversations belong to their owner: any other user, admins included, gets 404. Shared dashboards are readable by everyone (filtered by access), and only admins can edit, unpublish or delete them. Widget and pin endpoints check the parent dashboard or conversation the same way. Tables are addressed by ID rather than name, so a rename never breaks a link.
 
 ### 6.3 Data access control (spec 12)

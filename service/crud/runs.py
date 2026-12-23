@@ -4,16 +4,17 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import ColumnElement, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from crud.approvals import cancel_approval
+from crud.titles import read_titles
 from errors import ApiError, not_found
-from models import DataColumn, DataTable, File, Run, RunEvent, Source, Task, User
+from models import Approval, File, Rollback, Run, RunEvent, Source, Task, User
 from models.runs import RunStatus, RunTrigger
 from runtime import Work
-from schema.runs import RunOut, RunRef, RunSummary, RunTask, SourceOut, TableTitles
+from schema.runs import RollbackRef, RunOut, RunRef, RunSummary, RunTask, SourceOut
 from utils.pagination import cut_page
 
 ACTIVE_STATUSES: frozenset[RunStatus] = frozenset({"queued", "running", "awaiting_approval"})
@@ -60,10 +61,25 @@ async def create_run(
     return run
 
 
-def _summary(run: Run, task: Task) -> RunSummary:
-    columns = {name: getattr(run, name) for name in RunSummary.model_fields if name != "task"}
+def _was_rolled_back_in_part() -> ColumnElement[bool]:
+    # A rollback that left nothing behind gives the run the status `rolled_back`.
+    done = exists().where(Rollback.run_id == Run.id, Rollback.status == "completed")
+    return done & (Run.status != "rolled_back")
+
+
+def _summary(run: Run, task: Task, is_partly_rolled_back: bool) -> RunSummary:
     return RunSummary(
-        task=RunTask(id=task.id, name=task.name, is_deleted=task.deleted_at is not None), **columns
+        id=run.id,
+        task=RunTask.of(task),
+        number=run.number,
+        trigger=run.trigger,
+        status=run.status,
+        queued_at=run.queued_at,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
+        cancel_requested_at=run.cancel_requested_at,
+        error=run.error,
+        is_partly_rolled_back=is_partly_rolled_back,
     )
 
 
@@ -84,7 +100,7 @@ async def list_runs(
         before: Only runs made before this one.
         limit: The most runs to return.
     """
-    query = select(Run, Task).join(Task, Task.id == Run.task_id)
+    query = select(Run, Task, _was_rolled_back_in_part()).join(Task, Task.id == Run.task_id)
     if task_id is not None:
         query = query.where(Run.task_id == task_id)
     if statuses:
@@ -93,7 +109,7 @@ async def list_runs(
         query = query.where(Run.id < before)
     rows = await session.execute(query.order_by(Run.id.desc()).limit(limit + 1))
     page, has_more = cut_page(rows.all(), limit)
-    return [_summary(run, task) for run, task in page], has_more
+    return [_summary(*row) for row in page], has_more
 
 
 async def read_run(session: AsyncSession, run_id: UUID) -> RunOut:
@@ -108,6 +124,7 @@ async def read_run(session: AsyncSession, run_id: UUID) -> RunOut:
             select(
                 Run,
                 Task,
+                _was_rolled_back_in_part(),
                 trigger_user.email,
                 cancel_user.email,
                 original,
@@ -126,38 +143,27 @@ async def read_run(session: AsyncSession, run_id: UUID) -> RunOut:
     ).one_or_none()
     if row is None:
         raise not_found("That run")
-    run, task, triggered_by, cancelled_by, rerun_of, trigger_file, source = row
+    run, task, is_partly_rolled_back, triggered_by, cancelled_by, rerun_of, trigger_file, source = (
+        row
+    )
+    approval_id = await session.scalar(
+        select(Approval.id).where(Approval.run_id == run_id, Approval.status == "pending")
+    )
+    rollback = await session.scalar(
+        select(Rollback).where(Rollback.run_id == run_id).order_by(Rollback.id.desc()).limit(1)
+    )
     return RunOut(
-        **dict(_summary(run, task)),
+        **dict(_summary(run, task, is_partly_rolled_back)),
         triggered_by=triggered_by,
         cancelled_by=cancelled_by,
         rerun_of=RunRef.model_validate(rerun_of) if rerun_of else None,
+        approval_id=approval_id,
+        rollback=RollbackRef.model_validate(rollback) if rollback else None,
         trigger_file=trigger_file,
         source=SourceOut.model_validate(source) if source else None,
         summary=run.summary,
-        titles=await _read_titles(session),
+        titles=await read_titles(session),
     )
-
-
-async def _read_titles(session: AsyncSession) -> dict[str, TableTitles]:
-    """Return every table's readable names by stored name, removed ones too."""
-    # A name can be used again after a removal; the newest use of it comes last and wins.
-    titles: dict[str, TableTitles] = {}
-    names: dict[UUID, str] = {}
-    for table_id, name, title in await session.execute(
-        select(DataTable.id, DataTable.name, DataTable.title).order_by(
-            DataTable.removed_at.asc().nulls_last()
-        )
-    ):
-        titles[name] = TableTitles(title=title, columns={})
-        names[table_id] = name
-    for table_id, name, title in await session.execute(
-        select(DataColumn.table_id, DataColumn.name, DataColumn.title).order_by(
-            DataColumn.removed_at.asc().nulls_last()
-        )
-    ):
-        titles[names[table_id]].columns[name] = title
-    return titles
 
 
 async def list_events(
@@ -191,7 +197,12 @@ async def get_status(session: AsyncSession, run_id: UUID) -> RunStatus:
     return status
 
 
-async def _lock_run(session: AsyncSession, run_id: UUID) -> Run:
+async def lock_run(session: AsyncSession, run_id: UUID) -> Run:
+    """Return a run that nobody else changes until the transaction ends.
+
+    Raises:
+        ApiError: 404 if there's no such run.
+    """
     # Not the strongest lock, so that rows that refer to the run can still be added.
     run = await session.scalar(select(Run).where(Run.id == run_id).with_for_update(key_share=True))
     if run is None:
@@ -209,7 +220,7 @@ async def cancel_run(work: Work, run_id: UUID, cancelled_by: UUID) -> None:
     Raises:
         ApiError: 404 if there's no such run, or 409 if it has finished.
     """
-    run = await _lock_run(work.session, run_id)
+    run = await lock_run(work.session, run_id)
     if run.status not in ACTIVE_STATUSES:
         raise ApiError(409, "run_finished", "That run has already finished.")
     if run.cancel_requested_at is None:
