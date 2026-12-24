@@ -1621,7 +1621,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs on every pull request. These ar
 | Job | Steps |
 |---|---|
 | `service` | `ruff check`, `ruff format --check`, `mypy`, `pytest --cov` (which starts its own PostgreSQL 18), including `alembic check` (no migration missing) |
-| `agent` | `ruff check`, `ruff format --check`, `mypy`, `pytest --cov` (which starts its own PostgreSQL 18 and applies the service's migrations, because the agent reflects the management tables) |
+| `agent` | `ruff check`, `ruff format --check`, `mypy`, `pytest --cov` (which starts its own PostgreSQL 18 and applies the service's migrations, because the agent reflects the management tables), then `make test-slow`, which converts real PDFs with docling's models cached |
 | `security` | `pip-audit` for both Python applications, and `npm audit --omit=dev --audit-level=high` for the web. GitHub's dependency review needs Advanced Security on a private repository, so it isn't used |
 | `docs` | Renders every Mermaid block in `docs/` with mermaid-cli, so a broken diagram fails the build |
 | `web` | `make check`: `eslint`, `tsc --noEmit`, `vitest run --coverage` (at least 85% of `web/lib`), `next build` |

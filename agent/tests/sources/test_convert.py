@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from docx import Document
 from openpyxl import Workbook
+from PIL import Image, ImageDraw, ImageFont
 
 import sources.convert
 from sources import SourceError
@@ -238,3 +239,16 @@ def test_a_pdf_becomes_sections_with_their_pages(converter: DocumentConverter) -
     assert "Exchange rates" in text
     assert "Interest rates" in text
     assert sorted({page for s in sections for page in s.pages}) == [1, 2]
+
+
+@pytest.mark.slow
+def test_words_in_a_picture_in_a_pdf_are_read(converter: DocumentConverter) -> None:
+    scan = Image.new("RGB", (1240, 1754), "white")
+    words = "Exchange rates for December"
+    ImageDraw.Draw(scan).text((120, 200), words, "black", ImageFont.load_default(60))
+    pdf = BytesIO()
+    scan.save(pdf, "PDF", resolution=150)
+
+    sections = converter.convert(pdf.getvalue(), name="scan.pdf", mime_type=None)
+
+    assert "Exchange rates for December" in " ".join(s.content for s in sections)

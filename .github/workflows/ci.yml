@@ -52,6 +52,15 @@ jobs:
         working-directory: ${{ matrix.project }}
       - run: make check
         working-directory: ${{ matrix.project }}
+      - uses: actions/cache@v6
+        if: matrix.project == 'agent'
+        with:
+          path: ~/.cache/huggingface
+          key: docling-models-${{ hashFiles('agent/uv.lock') }}
+          restore-keys: docling-models-
+      - run: make test-slow
+        if: matrix.project == 'agent'
+        working-directory: agent
 
   web:
     runs-on: ubuntu-24.04
