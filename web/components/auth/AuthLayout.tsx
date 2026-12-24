@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
 import { Logo } from "@/components/ui/Logo";
+import { ThemeToggle } from "@/components/ui/ThemeToggle";
 
 /** The two halves of the pages before the app: what Fumbo is, and a form. */
 export function AuthLayout({ children }: { children: ReactNode }) {
   return (
-    <div className="flex min-h-dvh flex-wrap">
+    <div className="relative flex min-h-dvh flex-wrap">
+      <ThemeToggle className="absolute top-lg right-lg" />
       <div className="dot-grid flex min-h-[360px] flex-[1_1_520px] flex-col justify-between border-r border-line-faint px-[48px] py-[40px]">
         <Logo className="h-[22px] self-start" />
         <div className="max-w-[460px] py-3xl">
