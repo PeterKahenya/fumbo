@@ -215,7 +215,7 @@ Each phase was meant to go: write the tests from the build plan's list, see them
 
 **Limits:** 50 MB for a page, 200 MB for a file, 500 PDF pages, 2 million table cells, 40,000 characters in a section.
 
-**Tests:** `tests/sources/`. Reading a PDF with docling's own models is marked `slow` and hasn't been run.
+**Tests:** `tests/sources/`. Reading a PDF with docling's own models is marked `slow` and runs with `make test-slow`, in its own CI step.
 
 **Check by hand:** `is_public_address`, and `_pinned_request`, which must keep the original name for TLS and the `Host` header.
 
@@ -336,8 +336,7 @@ Expect one failure, seed 35 (see §6).
 
 **Never run**
 - A real OpenAI model.
-- `make test-slow`, which downloads docling's PDF models. The production image doesn't include them.
-- CI: `.github/workflows/` is empty, so the checks have only run locally.
+- PDFs in the production image, which doesn't include docling's models.
 
 **What the service must do**
 - Create the tables the agent needs, including the index `operations_result_table`. (Done: `service/alembic/versions/0001_management_schema.py`.)
