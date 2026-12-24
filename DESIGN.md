@@ -1,7 +1,7 @@
 ---
 version: alpha
 name: Fumbo
-description: A dark, dense, square interface for an AI agent that turns documents and web pages into linked data tables, and for exploring those tables as charts, tables and plain-language answers.
+description: A dense, square interface, dark by default with a light theme, for an AI agent that turns documents and web pages into linked data tables, and for exploring those tables as charts, tables and plain-language answers.
 colors:
   primary: "#EFEFEF"
   on-primary: "#0B0B0B"
@@ -51,6 +51,56 @@ colors:
   critical: "#DC3C3D"
   critical-text: "#EB6263"
   critical-strong: "#D13839"
+  on-critical: "#FFFFFF"
+colors-light:
+  primary: "#141414"
+  on-primary: "#FFFFFF"
+  primary-hover: "#000000"
+  accent: "#1B67C5"
+  on-accent: "#FFFFFF"
+  accent-tint: "#1B67C526"
+  surface: "#F4F4F4"
+  surface-panel: "#FFFFFF"
+  surface-inset: "#F7F7F7"
+  surface-row-hover: "#F5F5F5"
+  surface-card: "#FFFFFF"
+  surface-card-hover: "#FAFAFA"
+  surface-control-hover: "#EEEEEE"
+  on-surface: "#141414"
+  on-surface-muted: "#4A4A4A"
+  on-surface-subtle: "#636363"
+  line-faint: "#E7E7E7"
+  line: "#DEDEDE"
+  line-strong: "#C2C2C2"
+  axis: "#A8A8A8"
+  gridline: "#E8E8E8"
+  baseline: "#D0D0D0"
+  control-off: "#808080"
+  control-border: "#808080"
+  scrim: "#00000066"
+  series-1: "#1B67C5"
+  series-2: "#C4500F"
+  series-3: "#00806A"
+  series-4: "#9A6700"
+  series-5: "#C2306C"
+  series-6: "#087F19"
+  series-7: "#6B57D0"
+  series-8: "#C93132"
+  ramp-1: "#4A90E2"
+  ramp-2: "#2A75CD"
+  ramp-3: "#1C5FAB"
+  ramp-4: "#144A88"
+  ramp-5: "#0C3664"
+  up: "#1B67C5"
+  down: "#C93132"
+  good: "#087F19"
+  warning: "#8F5E00"
+  on-warning: "#FFFFFF"
+  warning-tint: "#FBB31533"
+  serious: "#B4480F"
+  critical: "#C93132"
+  critical-text: "#C93132"
+  critical-strong: "#B92B2C"
   on-critical: "#FFFFFF"
 typography:
   headline-display:
@@ -595,7 +645,7 @@ The interface should feel like a **financial terminal that anyone can read**: da
 - **Alive where work happens.** Runs show their progress as it happens: what the agent is doing now, the values it has read, a running log. Everything else is still.
 - **People stay in control.** Approvals, rollback and provenance are part of the design, not hidden settings. A person can always see what changed, where a value came from, and undo it.
 
-Desktop first, designed at 1440 px wide. The app is dark only.
+Desktop first, designed at 1440 px wide. The app is dark by default, with a light theme that a person can choose (see Light theme under Colors).
 
 ## Colors
 
@@ -620,6 +670,20 @@ The palette has four jobs. Three colours deliberately do two: blue #338CED is th
 **Change: blue up, red down.** Gains are #338CED and losses are #EB6263, always with an arrow (↗ ↘) and a sign (+ or −), so the direction never depends on colour alone. Red here means "down", not "bad".
 
 **Status: kept apart, always with a word.** Good #0AAC23, warning #FBB315, serious #F18A59, critical #DC3C3D. Status colours mark run states, approval outcomes, the approvals waiting (the amber count badge in the sidebar) and failures. A status colour always comes with a shape and a word. Error text uses #EB6263 (5.5:1 on a card); #DC3C3D is for marks and borders only, because as text it falls below 4.5:1. A changed value waiting for approval sits on a 15% amber tint. The danger button uses a slightly deeper red, #D13839, so its white label passes AA.
+
+### Light theme
+
+Dark is the default, and the design this file describes. Someone who wants a light page can choose one; the operating system's own setting is not followed. Everything else here holds in both themes: where this file names a dark colour, the light theme uses the colour of the same token in `colors-light`.
+
+- **Ground:** a light grey page (#F4F4F4) under white cards and floating layers. Inputs and table header rows are #F7F7F7. Hovering darkens a step: clickable cards to #FAFAFA, table rows to #F5F5F5, controls (ghost and icon buttons included) to #EEEEEE. Navigation items take the card fill, as they do in dark.
+- **Text and the main action:** #141414 for text. The primary button and toasts invert to near-black with white. The knob of a switch takes the page colour.
+- **Colour:** blue, the chart series and the status colours are darker, so that they read on white, and labels on blue and amber fills are white. Warning amber is #8F5E00 because it is also used as text.
+- **Locked ticks:** a ticked box that can't be changed is grey with a white tick, not faded, because a faded one can hardly be seen on white.
+- **Ordered series:** light to dark, so that the stronger shade still means more. Even the lightest step is 3:1 on a card.
+- **Shadows:** the same offsets at 12%, 16% and 24% black, behind a 40% scrim.
+- **Unchanged:** the favicon and the installed app's splash screen stay dark.
+
+**Choosing a theme.** An icon button beside Sign out at the foot of the sidebar: a sun while dark, named "Use light theme"; a moon while light, named "Use dark theme". The pages before the app (sign in, sign up, choose password and setup) have it at the top right. The choice is kept by the browser, not the account, and is in place before the page is first drawn.
 
 ## Typography
 
@@ -757,3 +821,4 @@ The pictures in `design/screens/` come from the prototype. Where they and this f
 - "Roll back run" on the run summary is orange; it should be a secondary button, with the danger button in the confirming dialog.
 - The live run's dot chart uses colour alone; it should use the shapes described under Components.
 - No screen shows a rollback in progress or a partial one; use the wording under Voice & Content Strategy.
+- The pictures and the design canvas show the dark theme only, without the theme button.

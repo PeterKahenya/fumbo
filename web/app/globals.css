@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* For where a light page needs another token, not only another value of the same one. */
+@custom-variant light (&:where([data-theme="light"] *));
+
 /* The tokens of DESIGN.md. A test keeps the two the same. */
 @theme static {
   --color-*: initial;
@@ -142,9 +145,9 @@
   --text-axis-tick--line-height: 1.2;
   --text-axis-tick--font-weight: 400;
 
-  --shadow-tooltip: 0 8px 24px rgb(0 0 0 / 0.5);
-  --shadow-popover: 0 16px 40px rgb(0 0 0 / 0.6);
-  --shadow-dialog: 0 24px 64px rgb(0 0 0 / 0.7);
+  --shadow-tooltip: 0 8px 24px rgb(0 0 0 / var(--shade-tooltip));
+  --shadow-popover: 0 16px 40px rgb(0 0 0 / var(--shade-popover));
+  --shadow-dialog: 0 24px 64px rgb(0 0 0 / var(--shade-dialog));
 
   --animate-surface-enter: surface-enter 180ms ease-out backwards;
   --animate-scrim-enter: fade-in 200ms ease-out backwards;
@@ -190,13 +193,13 @@
   }
   @keyframes live-pulse {
     0% {
-      box-shadow: 0 0 0 0 rgb(51 140 237 / 0.6);
+      box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-accent) 60%, transparent);
     }
     50% {
       opacity: 0.3;
     }
     100% {
-      box-shadow: 0 0 0 7px rgb(51 140 237 / 0);
+      box-shadow: 0 0 0 7px transparent;
     }
   }
   @keyframes working-dots {
@@ -235,6 +238,85 @@
     to {
       transform: rotate(360deg);
     }
+  }
+}
+
+/* Dark unless someone chooses light, whatever the operating system prefers. */
+:root {
+  color-scheme: dark;
+  --shade-tooltip: 0.5;
+  --shade-popover: 0.6;
+  --shade-dialog: 0.7;
+}
+
+/* The light theme: the `colors-light` of DESIGN.md. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --shade-tooltip: 0.12;
+  --shade-popover: 0.16;
+  --shade-dialog: 0.24;
+
+  --color-primary: #141414;
+  --color-on-primary: #ffffff;
+  --color-primary-hover: #000000;
+  --color-accent: #1b67c5;
+  --color-on-accent: #ffffff;
+  --color-accent-tint: #1b67c526;
+  --color-surface: #f4f4f4;
+  --color-surface-panel: #ffffff;
+  --color-surface-inset: #f7f7f7;
+  --color-surface-row-hover: #f5f5f5;
+  --color-surface-card: #ffffff;
+  --color-surface-card-hover: #fafafa;
+  --color-surface-control-hover: #eeeeee;
+  --color-on-surface: #141414;
+  --color-on-surface-muted: #4a4a4a;
+  --color-on-surface-subtle: #636363;
+  --color-line-faint: #e7e7e7;
+  --color-line: #dedede;
+  --color-line-strong: #c2c2c2;
+  --color-axis: #a8a8a8;
+  --color-gridline: #e8e8e8;
+  --color-baseline: #d0d0d0;
+  --color-control-off: #808080;
+  --color-control-border: #808080;
+  --color-scrim: #00000066;
+  --color-series-1: #1b67c5;
+  --color-series-2: #c4500f;
+  --color-series-3: #00806a;
+  --color-series-4: #9a6700;
+  --color-series-5: #c2306c;
+  --color-series-6: #087f19;
+  --color-series-7: #6b57d0;
+  --color-series-8: #c93132;
+  --color-ramp-1: #4a90e2;
+  --color-ramp-2: #2a75cd;
+  --color-ramp-3: #1c5fab;
+  --color-ramp-4: #144a88;
+  --color-ramp-5: #0c3664;
+  --color-up: #1b67c5;
+  --color-down: #c93132;
+  --color-good: #087f19;
+  --color-warning: #8f5e00;
+  --color-on-warning: #ffffff;
+  --color-warning-tint: #fbb31533;
+  --color-serious: #b4480f;
+  --color-critical: #c93132;
+  --color-critical-text: #c93132;
+  --color-critical-strong: #b92b2c;
+  --color-on-critical: #ffffff;
+}
+
+/* A light page all but hides a locked tick, and on Access that tick says who sees a table.
+   A contrast theme drops backgrounds, so there the browser draws the box. */
+@media (forced-colors: none) {
+  :root[data-theme="light"] input[type="checkbox"]:checked:disabled {
+    appearance: none;
+    opacity: 1;
+    border-radius: var(--radius-sm);
+    background: var(--color-control-off)
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.5'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E")
+      center / contain;
   }
 }
 

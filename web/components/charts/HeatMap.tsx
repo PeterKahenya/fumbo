@@ -6,7 +6,7 @@ type HeatMapProps = { title: string; spec: ChartSpec; result: QueryResult };
 const MAX_NAMED_COLUMNS = 8;
 const SHADES = [1, 2, 3, 4, 5];
 
-/** A grid of shaded cells: the brighter, the larger the figure. */
+/** A grid of shaded cells: the stronger the shade, the larger the figure. */
 export function HeatMap({ title, spec, result }: HeatMapProps) {
   const { xs, ys, cells, write } = cellsOf(spec, result);
   const found = new Map(cells.map((cell) => [`${cell.x} ${cell.y}`, cell]));
