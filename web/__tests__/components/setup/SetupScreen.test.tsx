@@ -30,6 +30,11 @@ async function addPage(name: string): Promise<void> {
   await click("Add task");
 }
 
+test("the theme can be changed during setup", () => {
+  renderAs("superuser", <SetupScreen settings={before} />);
+  expect(screen.getByRole("button", { name: "Use light theme" })).toBeVisible();
+});
+
 test("nothing is saved until the last step", async () => {
   renderAs("superuser", <SetupScreen settings={before} />);
   await userEvent.click(screen.getByRole("radio", { name: "4 hours" }));

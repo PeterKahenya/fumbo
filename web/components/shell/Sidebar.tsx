@@ -7,6 +7,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import { IconButton } from "@/components/ui/Button";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { Logo } from "@/components/ui/Logo";
+import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { logout } from "@/lib/api/auth";
 import { useAction } from "@/lib/hooks/useAction";
 import { useRunCounts } from "@/lib/hooks/useRuns";
@@ -109,7 +110,7 @@ export function Sidebar() {
           {user.role === "superuser" && <NavItem href="/users" icon="users" label="Users" />}
         </>
       )}
-      <div className="mt-auto flex items-center gap-[9px] border-t border-line-faint px-[9px] pt-lg max-lg:flex-col max-lg:px-0">
+      <div className="mt-auto flex items-center gap-sm border-t border-line-faint pt-lg pl-[9px] max-lg:flex-col max-lg:px-0">
         <Avatar name={user.name} />
         <div className="min-w-0 flex-1 max-lg:sr-only">
           <div className="truncate">{user.name}</div>
@@ -117,7 +118,10 @@ export function Sidebar() {
             {ROLE_NAMES[user.role]}
           </div>
         </div>
-        <IconButton icon="sign-out" label="Sign out" disabled={isBusy} onClick={signOut} />
+        <div className="flex shrink-0 max-lg:flex-col">
+          <ThemeToggle />
+          <IconButton icon="sign-out" label="Sign out" disabled={isBusy} onClick={signOut} />
+        </div>
       </div>
     </nav>
   );

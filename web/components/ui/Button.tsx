@@ -11,7 +11,9 @@ type Look = {
 const VARIANTS = {
   primary: "bg-primary text-on-primary font-medium hover:bg-primary-hover",
   secondary: "bg-surface-card text-on-surface border border-line hover:bg-surface-control-hover",
-  ghost: "text-on-surface-muted hover:bg-surface-card hover:text-on-surface",
+  // On a light page the card colour is white, which would show nothing on a white card.
+  ghost:
+    "text-on-surface-muted hover:bg-surface-card hover:text-on-surface light:hover:bg-surface-control-hover",
   accent: "bg-accent text-on-accent font-medium",
   danger: "bg-critical-strong text-on-critical font-medium",
 };
@@ -67,7 +69,7 @@ export function IconButton({ icon, label, className = "", ...rest }: IconButtonP
       type="button"
       aria-label={label}
       title={label}
-      className={`grid size-[28px] shrink-0 place-items-center rounded-sm text-on-surface-subtle transition-colors duration-150 hover:bg-surface-card hover:text-on-surface disabled:opacity-40 ${className}`}
+      className={`grid size-[28px] shrink-0 place-items-center rounded-sm text-on-surface-subtle transition-colors duration-150 hover:bg-surface-card hover:text-on-surface light:hover:bg-surface-control-hover disabled:opacity-40 ${className}`}
       {...rest}
     >
       <Icon name={icon} />

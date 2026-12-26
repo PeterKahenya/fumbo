@@ -12,6 +12,7 @@ import { Button, IconButton } from "@/components/ui/Button";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { Logo } from "@/components/ui/Logo";
 import { Problem } from "@/components/ui/states";
+import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { changeSettings, completeSetup } from "@/lib/api/settings";
 import { createTask } from "@/lib/api/tasks";
 import { useAction } from "@/lib/hooks/useAction";
@@ -62,7 +63,10 @@ export function SetupScreen({ settings: saved }: { settings: Settings }) {
     <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-2xl px-page-padding-x py-3xl">
       <header className="flex flex-wrap items-center justify-between gap-lg text-body-sm text-on-surface-subtle">
         <Logo className="h-[20px]" />
-        <span>First-time setup · signed in as {user.name}</span>
+        <div className="flex items-center gap-md">
+          <span>First-time setup · signed in as {user.name}</span>
+          <ThemeToggle />
+        </div>
       </header>
       <div>
         <h1 className="text-headline-display">Let&apos;s get Fumbo ready</h1>

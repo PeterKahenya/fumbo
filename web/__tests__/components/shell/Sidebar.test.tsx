@@ -49,6 +49,11 @@ test("it says who is signed in and in which role", () => {
   expect(screen.getByText("Superuser")).toBeInTheDocument();
 });
 
+test("everyone can change the theme beside signing out", () => {
+  renderAs("explorer", <Sidebar />);
+  expect(screen.getByRole("button", { name: "Use light theme" })).toBeVisible();
+});
+
 test("signing out ends the session and leads to signing in", async () => {
   renderAs("explorer", <Sidebar />);
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
